@@ -1,5 +1,5 @@
-import { FONTS, THEMES } from './data/presets.js?v=47';
-import { LINE_DIVIDERS, VECTOR_ARTS, WATERMARK_VECTORS, renderBorderSVG } from './data/vectors.js?v=47';
+import { FONTS, THEMES } from './data/presets.js?v=51';
+import { LINE_DIVIDERS, VECTOR_ARTS, WATERMARK_VECTORS, renderBorderSVG } from './data/vectors.js?v=51';
 
 function esc(str = '') {
   return String(str)
@@ -25,9 +25,10 @@ function sanitizeInlineHTML(str = '') {
       const m = attrs.match(/style="([^"]*)"/i);
       if (m) {
         const allowed = m[1]
+          .replace(/&quot;/g, "'")
           .split(';')
           .map(s => s.trim())
-          .filter(s => /^(font-weight|font-style|text-decoration|font-family|font-size|color)\s*:/i.test(s))
+          .filter(s => /^(font-weight|font-style|text-decoration|text-decoration-line|font-family|font-size|color)\s*:/i.test(s))
           .map(s => s.replace(/"/g, "'"))
           .join(';');
         if (allowed) safeAttrs = ` style="${allowed};"`;

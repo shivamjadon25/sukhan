@@ -225,12 +225,22 @@ test('Hindi font prioritization and per-selection inline formatting', () => {
   assert.strictEqual(hindiFirst[0].lang, 'hindi');
   store.setActivePage(3);
   store.updateActivePage({
-    body: '<b>Bold</b> and <span style="font-size:18pt;color:#a00;">Colored</span> <script>bad()</script>'
+    body: '<b>Bold</b> and <span style="font-size:18pt;color:#a00;">Colored</span> <span style="text-decoration-line: underline;">Under</span> <span style="font-family: &quot;Rozha One&quot;, serif;">Font</span> <script>bad()</script>'
   });
   const html = renderPageHTML(store.getActivePage(), 3, store.state, { trimSize: store.getTrimSize() });
   assert(html.includes('<b>Bold</b>'));
   assert(html.includes('<span style="font-size:18pt;color:#a00;">Colored</span>'));
+  assert(html.includes('text-decoration-line: underline;'));
+  assert(html.includes("font-family: 'Rozha One', serif;"));
   assert(!html.includes('<script>'));
+
+  // Switch away and back
+  store.setActivePage(4);
+  store.setActivePage(3);
+  const htmlAfterSwitch = renderPageHTML(store.getActivePage(), 3, store.state, { trimSize: store.getTrimSize(), interactive: true });
+  assert(htmlAfterSwitch.includes('<span style="font-size:18pt;color:#a00;">Colored</span>'));
+  assert(htmlAfterSwitch.includes('text-decoration-line: underline;'));
+  assert(htmlAfterSwitch.includes("font-family: 'Rozha One', serif;"));
 });
 
 console.log(`\nALL ${passed} TESTS PASSED`);

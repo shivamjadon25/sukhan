@@ -1,4 +1,4 @@
-import { THEMES, TRIM_SIZES, LANGUAGES, SAMPLE_PAGES } from './data/presets.js?v=47';
+import { THEMES, TRIM_SIZES, LANGUAGES, SAMPLE_PAGES } from './data/presets.js?v=51';
 
 const STORAGE_KEY = 'sukhan_bookmaker_v1';
 

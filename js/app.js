@@ -1,7 +1,7 @@
-import { TRIM_SIZES, THEMES, FONTS, PAGE_TYPES, LANGUAGES, getFontsForLanguage } from './data/presets.js?v=47';
-import { LINE_DIVIDERS, VECTOR_ARTS, PAGE_BORDERS, WATERMARK_VECTORS } from './data/vectors.js?v=47';
-import { store } from './state.js?v=47';
-import { renderPageHTML } from './renderer.js?v=47';
+import { TRIM_SIZES, THEMES, FONTS, PAGE_TYPES, LANGUAGES, getFontsForLanguage } from './data/presets.js?v=51';
+import { LINE_DIVIDERS, VECTOR_ARTS, PAGE_BORDERS, WATERMARK_VECTORS } from './data/vectors.js?v=51';
+import { store } from './state.js?v=51';
+import { renderPageHTML } from './renderer.js?v=51';
 
 let activeTab = 'content';
 let suppressInspectorRender = false;
@@ -116,6 +116,11 @@ function renderPagesSidebar() {
   }).join('');
 }
 
+function syncAllEditablesOnActivePage() {
+  const activeWrap = canvasViewportEl.querySelector(`[data-page-idx="${store.state.activePageIndex}"]`);
+  activeWrap?.querySelectorAll('[data-editable]').forEach(ed => syncEditableToStore(ed));
+}
+
 pagesListEl.addEventListener('click', (e) => {
   const actBtn = e.target.closest('[data-act]');
   if (actBtn) {
@@ -134,6 +139,7 @@ pagesListEl.addEventListener('click', (e) => {
 
   const card = e.target.closest('.page-card');
   if (card) {
+    syncAllEditablesOnActivePage();
     store.setActivePage(Number(card.dataset.idx));
   }
 });
@@ -385,6 +391,7 @@ canvasViewportEl.addEventListener('mousedown', (e) => {
   if (wrapper && wrapper.dataset.pageIdx !== undefined) {
     const idx = Number(wrapper.dataset.pageIdx);
     if (idx !== store.state.activePageIndex) {
+      syncAllEditablesOnActivePage();
       store.setActivePage(idx);
       return;
     }
@@ -498,7 +505,13 @@ function findEditableForRange(range) {
   for (const node of [range.commonAncestorContainer, range.startContainer, range.endContainer]) {
     if (!node) continue;
     const el = node.nodeType === 1 ? node : node.parentElement;
-    const ed = el?.closest?.('[data-editable]') || el?.closest?.('.page-inner-stack');
+    const ed = el?.closest?.('[data-editable]');
+    if (ed) return ed;
+  }
+  for (const node of [range.commonAncestorContainer, range.startContainer, range.endContainer]) {
+    if (!node) continue;
+    const el = node.nodeType === 1 ? node : node.parentElement;
+    const ed = el?.closest?.('.page-inner-stack');
     if (ed) return ed;
   }
   return null;
@@ -572,11 +585,21 @@ function syncEditableToStore(editableEl) {
     store.getActivePage().body = serializeEditableBody(editableEl);
   }
   store.save();
-  renderPagesSidebar();
+  // Update active page card title in-place without rebuilding sidebar DOM during focusout/click
+  const activeCardTitle = pagesListEl.querySelector('.page-card.active .page-card-title');
+  if (activeCardTitle) {
+    const p = store.getActivePage();
+    activeCardTitle.textContent = (p.title || (p.body ? p.body.replace(/<[^>]+>/g, '').slice(0, 28) : 'Untitled Page'));
+  }
   if (activeTab === 'content') renderInspector();
 }
 
 canvasViewportEl.addEventListener('input', (e) => {
+  const editable = e.target.closest('[data-editable]');
+  if (editable) syncEditableToStore(editable);
+});
+
+canvasViewportEl.addEventListener('focusout', (e) => {
   const editable = e.target.closest('[data-editable]');
   if (editable) syncEditableToStore(editable);
 });
@@ -656,8 +679,11 @@ function applyPageSelectionStyle(styleProp, styleVal, mode = 'span') {
     }
 
     // Sync all editable fields on the active page
+    syncEditableToStore(editable);
     const activeWrap = canvasViewportEl.querySelector(`[data-page-idx="${store.state.activePageIndex}"]`);
-    activeWrap?.querySelectorAll('[data-editable]').forEach(ed => syncEditableToStore(ed));
+    activeWrap?.querySelectorAll('[data-editable]').forEach(ed => {
+      if (ed !== editable) syncEditableToStore(ed);
+    });
   } finally {
     setTimeout(() => { applyingPageStyle = false; }, 50);
   }
@@ -1906,6 +1932,11 @@ document.querySelectorAll('.modal-close').forEach(btn => {
   btn.addEventListener('click', () => {
     document.getElementById(btn.dataset.close)?.classList.add('hidden');
   });
+});
+
+window.addEventListener('beforeunload', () => {
+  syncAllEditablesOnActivePage();
+  store.save();
 });
 
 // Subscribe & Initial Render
