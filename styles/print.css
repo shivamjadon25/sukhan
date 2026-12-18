@@ -41,7 +41,8 @@
   .margin-guide,
   .center-guide,
   .poem-width-handle,
-  .layer-resize-handle {
+  .layer-resize-handle,
+  .block-move-pill {
     display: none !important;
   }
 

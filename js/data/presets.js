@@ -110,15 +110,67 @@ export const THEMES = [
 ];
 
 export const FONTS = [
-  { id: 'georgia', name: 'Classic Book Serif', css: "'Georgia', 'Noto Serif', 'Times New Roman', serif" },
-  { id: 'palatino', name: 'Literary Palatino', css: "'Palatino Linotype', 'Book Antiqua', Palatino, serif" },
-  { id: 'serif', name: 'Editorial Serif', css: "'Times New Roman', 'Liberation Serif', serif" },
-  { id: 'sans', name: 'Modern Clean Sans', css: "'Inter', 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" },
-  { id: 'mono', name: 'Typewriter Mono', css: "'Courier New', 'Liberation Mono', monospace" },
-  { id: 'cursive', name: 'Calligraphic Script', css: "'Brush Script MT', 'Apple Chancery', 'URW Chancery L', cursive" },
-  { id: 'devanagari', name: 'Hindi / Devanagari', css: "'Noto Serif Devanagari', 'Kohinoor Devanagari', 'Mangal', 'Georgia', serif" },
-  { id: 'nastaliq', name: 'Urdu / Arabic Script', css: "'Noto Nastaliq Urdu', 'Jameel Noori Nastaleeq', 'Amiri', 'Traditional Arabic', serif" }
+  // Hindi / Devanagari Fonts (14)
+  { id: 'devanagari', name: 'Noto Serif Devanagari', lang: 'hindi', css: "'Noto Serif Devanagari', 'Kohinoor Devanagari', 'Mangal', 'Georgia', serif" },
+  { id: 'tiro-hindi', name: 'Tiro Devanagari Hindi', lang: 'hindi', css: "'Tiro Devanagari Hindi', 'Noto Serif Devanagari', 'Mangal', serif" },
+  { id: 'sahitya-hindi', name: 'Sahitya (Literary)', lang: 'hindi', css: "'Sahitya', 'Noto Serif Devanagari', serif" },
+  { id: 'martel-hindi', name: 'Martel (Editorial)', lang: 'hindi', css: "'Martel', 'Noto Serif Devanagari', serif" },
+  { id: 'eczar-hindi', name: 'Eczar (Classic)', lang: 'hindi', css: "'Eczar', 'Noto Serif Devanagari', serif" },
+  { id: 'karma-hindi', name: 'Karma (Book)', lang: 'hindi', css: "'Karma', 'Noto Serif Devanagari', serif" },
+  { id: 'gotu-hindi', name: 'Gotu (Calligraphic)', lang: 'hindi', css: "'Gotu', 'Noto Serif Devanagari', serif" },
+  { id: 'rozha-hindi', name: 'Rozha One (Display)', lang: 'hindi', css: "'Rozha One', 'Noto Serif Devanagari', serif" },
+  { id: 'yatra-hindi', name: 'Yatra One (Poetic)', lang: 'hindi', css: "'Yatra One', 'Noto Serif Devanagari', cursive" },
+  { id: 'kalam-hindi', name: 'Kalam (Handwriting)', lang: 'hindi', css: "'Kalam', 'Noto Sans Devanagari', cursive" },
+  { id: 'amita-hindi', name: 'Amita (Brush)', lang: 'hindi', css: "'Amita', 'Noto Serif Devanagari', cursive" },
+  { id: 'hind-hindi', name: 'Hind (Clean)', lang: 'hindi', css: "'Hind', 'Noto Sans Devanagari', sans-serif" },
+  { id: 'mukta-hindi', name: 'Mukta (Rounded)', lang: 'hindi', css: "'Mukta', 'Noto Sans Devanagari', sans-serif" },
+  { id: 'noto-sans-hindi', name: 'Noto Sans Devanagari', lang: 'hindi', css: "'Noto Sans Devanagari', 'Kohinoor Devanagari', sans-serif" },
+
+  // English / Literary Fonts (17)
+  { id: 'cormorant', name: 'Cormorant Garamond', lang: 'english', css: "'Cormorant Garamond', 'Georgia', serif" },
+  { id: 'eb-garamond', name: 'EB Garamond', lang: 'english', css: "'EB Garamond', 'Georgia', serif" },
+  { id: 'playfair', name: 'Playfair Display', lang: 'english', css: "'Playfair Display', 'Georgia', serif" },
+  { id: 'bodoni', name: 'Bodoni Moda', lang: 'english', css: "'Bodoni Moda', 'Georgia', serif" },
+  { id: 'cinzel', name: 'Cinzel (Classic Caps)', lang: 'english', css: "'Cinzel', 'Georgia', serif" },
+  { id: 'crimson', name: 'Crimson Pro', lang: 'english', css: "'Crimson Pro', 'Georgia', serif" },
+  { id: 'spectral', name: 'Spectral', lang: 'english', css: "'Spectral', 'Georgia', serif" },
+  { id: 'source-serif', name: 'Source Serif 4', lang: 'english', css: "'Source Serif 4', 'Georgia', serif" },
+  { id: 'lora', name: 'Lora', lang: 'english', css: "'Lora', 'Georgia', serif" },
+  { id: 'baskerville', name: 'Libre Baskerville', lang: 'english', css: "'Libre Baskerville', 'Georgia', serif" },
+  { id: 'merriweather', name: 'Merriweather', lang: 'english', css: "'Merriweather', 'Georgia', serif" },
+  { id: 'georgia', name: 'Georgia', lang: 'english', css: "'Georgia', 'Noto Serif', 'Times New Roman', serif" },
+  { id: 'palatino', name: 'Palatino', lang: 'english', css: "'Palatino Linotype', 'Book Antiqua', Palatino, serif" },
+  { id: 'sans', name: 'Inter (Modern Sans)', lang: 'english', css: "'Inter', 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" },
+  { id: 'mono', name: 'Courier Prime (Mono)', lang: 'english', css: "'Courier Prime', 'Courier New', monospace" },
+  { id: 'cursive', name: 'Dancing Script', lang: 'english', css: "'Dancing Script', 'Brush Script MT', cursive" },
+  { id: 'great-vibes', name: 'Great Vibes (Script)', lang: 'english', css: "'Great Vibes', 'Brush Script MT', cursive" },
+  { id: 'sacramento', name: 'Sacramento (Script)', lang: 'english', css: "'Sacramento', 'Brush Script MT', cursive" },
+
+  // Urdu / Arabic
+  { id: 'nastaliq', name: 'Noto Nastaliq Urdu', lang: 'urdu', css: "'Noto Nastaliq Urdu', 'Jameel Noori Nastaleeq', 'Amiri', 'Traditional Arabic', serif" }
 ];
+
+export function getFontsForLanguage(langId) {
+  if (langId === 'hindi') {
+    return [
+      ...FONTS.filter(f => f.lang === 'hindi'),
+      ...FONTS.filter(f => f.lang !== 'hindi')
+    ];
+  }
+  if (langId === 'urdu') {
+    return [
+      ...FONTS.filter(f => f.lang === 'urdu'),
+      ...FONTS.filter(f => f.lang !== 'urdu')
+    ];
+  }
+  if (langId === 'english' || langId === 'roman') {
+    return [
+      ...FONTS.filter(f => f.lang === 'english'),
+      ...FONTS.filter(f => f.lang !== 'english')
+    ];
+  }
+  return FONTS;
+}
 
 export const PAGE_TYPES = [
   { id: 'cover', name: 'Book Cover', icon: '📖' },

@@ -24,11 +24,11 @@ const localStorage = {
 
 const ctx = { localStorage, console };
 vm.runInNewContext(
-  presetsSrc + '\n' + vectorsSrc + '\n' + stateSrc + '\n' + rendererSrc + '\nthis.exports = { store, renderPageHTML, THEMES, TRIM_SIZES, LANGUAGES, FONTS, PAGE_TYPES, LINE_DIVIDERS, PAGE_BORDERS, WATERMARK_VECTORS };',
+  presetsSrc + '\n' + vectorsSrc + '\n' + stateSrc + '\n' + rendererSrc + '\nthis.exports = { store, renderPageHTML, THEMES, TRIM_SIZES, LANGUAGES, FONTS, getFontsForLanguage, PAGE_TYPES, LINE_DIVIDERS, PAGE_BORDERS, WATERMARK_VECTORS };',
   ctx
 );
 
-const { store, renderPageHTML, THEMES, TRIM_SIZES, LANGUAGES, FONTS, PAGE_TYPES, LINE_DIVIDERS, PAGE_BORDERS, WATERMARK_VECTORS } = ctx.exports;
+const { store, renderPageHTML, THEMES, TRIM_SIZES, LANGUAGES, FONTS, getFontsForLanguage, PAGE_TYPES, LINE_DIVIDERS, PAGE_BORDERS, WATERMARK_VECTORS } = ctx.exports;
 
 let passed = 0;
 function test(name, fn) {
@@ -140,7 +140,7 @@ test('Custom PNG, Vector Art, and Floating Text layers render', () => {
 test('Every data-* attribute in app.js HTML templates has an event handler', () => {
   const appSrc = loadFile('js/app.js');
   const attrs = new Set([...appSrc.matchAll(/data-([a-z-]+)=/g)].map(m => m[1]));
-  const ignore = new Set(['idx', 'page-idx', 'layer-id', 'resize', 'move-block', 'step', 'min', 'max', 'curr', 'val', 'close', 'new-type']);
+  const ignore = new Set(['idx', 'page-idx', 'layer-id', 'resize', 'move-block', 'move-handle', 'editable', 'auto-width', 'step', 'min', 'max', 'curr', 'val', 'close', 'new-type', 'font-picker', 'font-id']);
   for (const attr of attrs) {
     if (ignore.has(attr)) continue;
     // Convert kebab-case to camelCase for dataset check
@@ -218,6 +218,19 @@ test('Multi-page TOC slicing: tocStartEntry and tocMaxEntries', () => {
   const tocPage2 = renderPageHTML(store.getActivePage(), 2, store.state, { trimSize: store.getTrimSize() });
   assert(tocPage2.includes('Khamoshi'));
   assert(!tocPage2.includes('Dedication'));
+});
+
+test('Hindi font prioritization and per-selection inline formatting', () => {
+  const hindiFirst = getFontsForLanguage('hindi');
+  assert.strictEqual(hindiFirst[0].lang, 'hindi');
+  store.setActivePage(3);
+  store.updateActivePage({
+    body: '<b>Bold</b> and <span style="font-size:18pt;color:#a00;">Colored</span> <script>bad()</script>'
+  });
+  const html = renderPageHTML(store.getActivePage(), 3, store.state, { trimSize: store.getTrimSize() });
+  assert(html.includes('<b>Bold</b>'));
+  assert(html.includes('<span style="font-size:18pt;color:#a00;">Colored</span>'));
+  assert(!html.includes('<script>'));
 });
 
 console.log(`\nALL ${passed} TESTS PASSED`);

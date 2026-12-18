@@ -1,5 +1,5 @@
-import { FONTS, THEMES } from './data/presets.js?v=35';
-import { LINE_DIVIDERS, VECTOR_ARTS, WATERMARK_VECTORS, renderBorderSVG } from './data/vectors.js?v=35';
+import { FONTS, THEMES } from './data/presets.js?v=45';
+import { LINE_DIVIDERS, VECTOR_ARTS, WATERMARK_VECTORS, renderBorderSVG } from './data/vectors.js?v=45';
 
 function esc(str = '') {
   return String(str)
@@ -7,6 +7,47 @@ function esc(str = '') {
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;');
+}
+
+// Allow safe inline formatting spans/tags (<span style="...">, <font>, <b>, <i>, <u>) while escaping everything else
+function sanitizeInlineHTML(str = '') {
+  const tokens = [];
+  let idx = 0;
+  const safeReplaced = String(str).replace(/<(\/?)(span|font|b|i|u|strong|em)([^>]*)>/gi, (full, slash, tag, attrs) => {
+    const cleanTag = tag.toLowerCase();
+    if (slash) {
+      const token = `__TOK_${idx++}__`;
+      tokens.push({ token, html: `</${cleanTag}>` });
+      return token;
+    }
+    let safeAttrs = '';
+    if (cleanTag === 'span' && attrs) {
+      const m = attrs.match(/style="([^"]*)"/i);
+      if (m) {
+        const allowed = m[1]
+          .split(';')
+          .map(s => s.trim())
+          .filter(s => /^(font-weight|font-style|text-decoration|font-family|font-size|color)\s*:/i.test(s))
+          .map(s => s.replace(/"/g, "'"))
+          .join(';');
+        if (allowed) safeAttrs = ` style="${allowed};"`;
+      }
+    } else if (cleanTag === 'font' && attrs) {
+      const face = attrs.match(/face="([^"]*)"/i);
+      const col = attrs.match(/color="([^"]*)"/i);
+      if (face) safeAttrs += ` face="${face[1].replace(/"/g, "'")}"`;
+      if (col) safeAttrs += ` color="${col[1].replace(/"/g, "'")}"`;
+    }
+    const token = `__TOK_${idx++}__`;
+    tokens.push({ token, html: `<${cleanTag}${safeAttrs}>` });
+    return token;
+  });
+
+  let escaped = esc(safeReplaced);
+  for (const t of tokens) {
+    escaped = escaped.replace(t.token, t.html);
+  }
+  return escaped;
 }
 
 function getFontCss(fontId) {
@@ -41,11 +82,11 @@ function formatStanzas(bodyText, stanzaGapPt, equalWidthShers = false) {
       if (equalWidthShers) {
         const lines = stanza
           .split('\n')
-          .map(line => `<div class="sher-line">${line.trim() ? esc(line.trim()) : '&nbsp;'}</div>`)
+          .map(line => `<div class="sher-line">${line.trim() ? sanitizeInlineHTML(line.trim()) : '&nbsp;'}</div>`)
           .join('');
         return `<div class="stanza" style="margin-bottom:${stanzaGapPt}pt">${lines}</div>`;
       }
-      const lines = stanza.split('\n').map(l => esc(l)).join('<br>');
+      const lines = stanza.split('\n').map(l => sanitizeInlineHTML(l)).join('<br>');
       return `<div class="stanza" style="margin-bottom:${stanzaGapPt}pt">${lines}</div>`;
     })
     .join('');
@@ -265,18 +306,20 @@ export function renderPageHTML(page, pageIndex, state, options = {}) {
           <div class="movable-block ${interactive ? 'interactive-block' : ''}"
                data-move-block="title"
                style="transform:translate(${titleX}mm, ${titleY}mm);">
+            ${interactive ? '<div class="block-move-pill" data-move-handle="title" title="Drag to move Title">⋮⋮ Move Title</div>' : ''}
             ${topDividerObj && topDividerObj.svg ? `<div class="ornament-divider top-divider" style="color:${accentColor};">${topDividerObj.svg}</div>` : ''}
-            ${page.subtitle ? `<div class="piece-subtitle" style="color:${accentColor};font-family:${bodyFont};">${esc(page.subtitle)}</div>` : ''}
-            ${page.title ? `<h1 class="piece-title" style="font-family:${titleFont};font-size:${titleSize}pt;color:${textColor};">${esc(page.title)}</h1>` : ''}
+            ${page.subtitle ? `<div class="piece-subtitle" ${interactive ? 'contenteditable="true" data-editable="subtitle"' : ''} style="color:${accentColor};font-family:${bodyFont};">${sanitizeInlineHTML(page.subtitle)}</div>` : ''}
+            ${page.title ? `<h1 class="piece-title" ${interactive ? 'contenteditable="true" data-editable="title"' : ''} style="font-family:${titleFont};font-size:${titleSize}pt;color:${textColor};">${sanitizeInlineHTML(page.title)}</h1>` : ''}
             ${titleDividerObj && titleDividerObj.svg ? `<div class="ornament-divider title-divider" style="color:${accentColor};">${titleDividerObj.svg}</div>` : ''}
           </div>
 
           <div class="movable-block ${interactive ? 'interactive-block' : ''}"
                data-move-block="body"
                style="transform:translate(${bodyX}mm, ${bodyY}mm);text-align:${blockAlign};">
+            ${interactive ? '<div class="block-move-pill" data-move-handle="body" title="Drag to move Content">⋮⋮ Move Content</div>' : ''}
             ${page.type === 'cover' && bottomDividerObj && bottomDividerObj.svg ? `<div class="ornament-divider" style="color:${accentColor};margin:10pt auto;">${bottomDividerObj.svg}</div>` : ''}
 
-            ${bodyContentHTML ? `<div class="piece-body ${page.equalWidthShers ? 'equal-shers' : ''}" data-auto-width="${poemWidth === 'auto' ? 'true' : 'false'}" style="font-family:${bodyFont};font-size:${bodySize}pt;line-height:${lineHeight};letter-spacing:${letterSpacing}px;word-spacing:${wordSpacing}px;text-align:${page.textAlign || 'center'};${widthCss}max-width:100%;padding-left:${indentL}mm;padding-right:${indentR}mm;box-sizing:border-box;${bodyBlockMargins}">${bodyContentHTML}${interactive ? '<div class="poem-width-handle poem-width-handle-r" data-poem-resize="right" title="Drag to change poem width"></div><div class="poem-width-handle poem-width-handle-l" data-poem-resize="left" title="Drag to change poem width"></div>' : ''}</div>` : ''}
+            ${bodyContentHTML ? `<div class="piece-body ${page.equalWidthShers ? 'equal-shers' : ''}" ${interactive && page.type !== 'toc' ? 'contenteditable="true" data-editable="body"' : ''} data-auto-width="${poemWidth === 'auto' ? 'true' : 'false'}" style="font-family:${bodyFont};font-size:${bodySize}pt;line-height:${lineHeight};letter-spacing:${letterSpacing}px;word-spacing:${wordSpacing}px;text-align:${page.textAlign || 'center'};${widthCss}max-width:100%;padding-left:${indentL}mm;padding-right:${indentR}mm;box-sizing:border-box;${bodyBlockMargins}">${bodyContentHTML}${interactive ? '<div class="poem-width-handle poem-width-handle-r" contenteditable="false" data-poem-resize="right" title="Drag to change poem width"></div><div class="poem-width-handle poem-width-handle-l" contenteditable="false" data-poem-resize="left" title="Drag to change poem width"></div>' : ''}</div>` : ''}
 
             ${page.poet ? `<div class="piece-poet" style="color:${accentColor};font-family:${titleFont};">${esc(page.poet)}</div>` : ''}
 

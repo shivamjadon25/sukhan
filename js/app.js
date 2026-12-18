@@ -1,16 +1,46 @@
-import { TRIM_SIZES, THEMES, FONTS, PAGE_TYPES, LANGUAGES } from './data/presets.js?v=35';
-import { LINE_DIVIDERS, VECTOR_ARTS, PAGE_BORDERS, WATERMARK_VECTORS } from './data/vectors.js?v=35';
-import { store } from './state.js?v=35';
-import { renderPageHTML } from './renderer.js?v=35';
+import { TRIM_SIZES, THEMES, FONTS, PAGE_TYPES, LANGUAGES, getFontsForLanguage } from './data/presets.js?v=45';
+import { LINE_DIVIDERS, VECTOR_ARTS, PAGE_BORDERS, WATERMARK_VECTORS } from './data/vectors.js?v=45';
+import { store } from './state.js?v=45';
+import { renderPageHTML } from './renderer.js?v=45';
 
 let activeTab = 'content';
 let suppressInspectorRender = false;
 let lastScrolledPageIdx = -1;
+let lastBodySelection = { start: 0, end: 0 };
+
+function renderFontPicker(pickerId, selectedId, langId, placeholder = 'Theme Default') {
+  const fonts = getFontsForLanguage(langId);
+  const current = fonts.find(f => f.id === selectedId);
+  const sampleText = langId === 'hindi' ? 'शायरी • कफ़न' : langId === 'urdu' ? 'سخن • غزل' : 'Poetry • Abc';
+  return `
+    <div class="font-picker" data-font-picker="${pickerId}">
+      <button type="button" class="font-picker-trigger" data-fp-toggle="${pickerId}">
+        <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${current ? current.name : placeholder}</span>
+        <span class="font-picker-sample" style="font-family:${current ? current.css : 'inherit'};">${current ? sampleText : '▾'}</span>
+      </button>
+      <div class="font-picker-menu hidden" id="fp-menu-${pickerId}">
+        ${placeholder !== 'Font...' ? `
+          <button type="button" class="font-picker-item ${!selectedId ? 'active' : ''}" data-fp-pick="${pickerId}" data-font-id="">
+            <span class="font-picker-name">${placeholder}</span>
+            <span class="font-picker-sample">Default</span>
+          </button>
+        ` : ''}
+        ${fonts.map(f => `
+          <button type="button" class="font-picker-item ${selectedId === f.id ? 'active' : ''}" data-fp-pick="${pickerId}" data-font-id="${f.id}">
+            <span class="font-picker-name">${f.name}</span>
+            <span class="font-picker-sample" style="font-family:${f.css};">${f.lang === 'hindi' ? 'शायरी' : f.lang === 'urdu' ? 'سخن' : 'Poetry'}</span>
+          </button>
+        `).join('')}
+      </div>
+    </div>
+  `;
+}
 
 // DOM refs
 const pagesListEl = document.getElementById('pages-list');
 const pageCountEl = document.getElementById('page-count');
 const canvasViewportEl = document.getElementById('canvas-viewport');
+const floatingEditorBarEl = document.getElementById('floating-editor-bar');
 const inspectorBodyEl = document.getElementById('inspector-body');
 const printContainerEl = document.getElementById('print-container');
 const dynamicPrintStyleEl = document.getElementById('dynamic-print-page-style');
@@ -40,6 +70,7 @@ function renderAll() {
 
   renderPagesSidebar();
   renderCanvas();
+  renderFloatingEditorBar();
   if (!suppressInspectorRender) {
     renderInspector();
   }
@@ -140,6 +171,7 @@ addPageDropdownEl.addEventListener('click', (e) => {
 
 document.addEventListener('click', () => {
   addPageDropdownEl.classList.add('hidden');
+  document.querySelectorAll('.font-picker-menu').forEach(m => m.classList.add('hidden'));
 });
 
 // =========================================================
@@ -312,15 +344,16 @@ canvasViewportEl.addEventListener('mousedown', (e) => {
     return;
   }
 
-  const moveBlock = e.target.closest('[data-move-block]');
-  if (moveBlock) {
+  const moveHandle = e.target.closest('[data-move-handle]');
+  if (moveHandle) {
     e.preventDefault();
     e.stopPropagation();
-    const pageEl = moveBlock.closest('.book-page');
+    const moveBlock = moveHandle.closest('[data-move-block]');
+    const pageEl = moveHandle.closest('.book-page');
     const rect = pageEl.getBoundingClientRect();
     const blockRect = moveBlock.getBoundingClientRect();
     const trim = store.getTrimSize();
-    const blockType = moveBlock.dataset.moveBlock; // 'title' | 'body'
+    const blockType = moveHandle.dataset.moveHandle; // 'title' | 'body'
     const page = store.getActivePage();
     if (!page) return;
     const pxPerMmY = rect.height / trim.heightMm;
@@ -340,6 +373,11 @@ canvasViewportEl.addEventListener('mousedown', (e) => {
       origY,
       centerY
     };
+    return;
+  }
+
+  // Allow native text selection inside contenteditable title & body without clearing selection
+  if (e.target.closest('[contenteditable="true"]')) {
     return;
   }
 
@@ -428,6 +466,243 @@ window.addEventListener('mouseup', () => {
     store.notify();
   }
 });
+
+// =========================================================
+// ON-PAGE TEXT EDITOR BAR & LIVE SYNC
+// =========================================================
+let savedPageRange = null;
+let applyingPageStyle = false;
+
+function renderFloatingEditorBar() {
+  if (!floatingEditorBarEl) return;
+  const book = store.state.book;
+  floatingEditorBarEl.innerHTML = `
+    <span style="font-size:11px;color:var(--ui-muted);margin-right:4px;">Selection Style:</span>
+    <button type="button" class="rt-btn" data-page-rt="bold" title="Bold selected text"><b>B</b></button>
+    <button type="button" class="rt-btn" data-page-rt="italic" title="Italic selected text"><i>I</i></button>
+    <button type="button" class="rt-btn" data-page-rt="underline" title="Underline selected text"><u>U</u></button>
+    <div style="width:170px;">
+      ${renderFontPicker('page-rt-font', '', book.language, 'Font for selection...')}
+    </div>
+    <select class="rt-select" id="page-rt-size" style="width:66px;flex:0 0 66px;" title="Size for selected text">
+      <option value="">Size</option>
+      ${[8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 32, 36].map(sz => `<option value="${sz}">${sz}pt</option>`).join('')}
+    </select>
+    <input type="color" id="page-rt-color" value="#000000" title="Color for selected text" style="width:26px;height:24px;padding:1px;" />
+    <button type="button" class="rt-btn" data-page-rt="clear" title="Remove formatting">Clear</button>
+  `;
+}
+
+function findEditableForRange(range) {
+  if (!range) return null;
+  for (const node of [range.commonAncestorContainer, range.startContainer, range.endContainer]) {
+    if (!node) continue;
+    const el = node.nodeType === 1 ? node : node.parentElement;
+    const ed = el?.closest?.('[data-editable]') || el?.closest?.('.page-inner-stack');
+    if (ed) return ed;
+  }
+  return null;
+}
+
+function positionFloatingEditorBar(range) {
+  if (!floatingEditorBarEl || !range) return;
+  const rect = range.getBoundingClientRect();
+  if (!rect || (rect.width === 0 && rect.height === 0)) return;
+  floatingEditorBarEl.classList.remove('hidden');
+  const barW = floatingEditorBarEl.offsetWidth || 380;
+  const left = Math.max(12, Math.min(window.innerWidth - barW - 12, rect.left + rect.width / 2 - barW / 2));
+  const top = Math.max(54, rect.top - 46);
+  floatingEditorBarEl.style.left = `${left}px`;
+  floatingEditorBarEl.style.top = `${top}px`;
+}
+
+function capturePageSelection() {
+  if (applyingPageStyle) return;
+  const sel = window.getSelection?.();
+  if (!sel || sel.rangeCount === 0 || sel.isCollapsed) {
+    if (floatingEditorBarEl && !document.activeElement?.closest?.('#floating-editor-bar')) {
+      floatingEditorBarEl.classList.add('hidden');
+    }
+    return;
+  }
+  const range = sel.getRangeAt(0);
+  if (findEditableForRange(range)) {
+    savedPageRange = range.cloneRange();
+    positionFloatingEditorBar(range);
+  }
+}
+
+canvasViewportEl.addEventListener('mouseup', capturePageSelection);
+canvasViewportEl.addEventListener('keyup', capturePageSelection);
+document.addEventListener('selectionchange', capturePageSelection);
+
+function serializeEditableBody(bodyEl) {
+  const stanzas = [...bodyEl.querySelectorAll('.stanza')];
+  if (stanzas.length > 0) {
+    return stanzas.map(st => {
+      const sherLines = [...st.querySelectorAll('.sher-line')];
+      if (sherLines.length > 0) {
+        return sherLines.map(l => l.innerHTML.replace(/&nbsp;/g, ' ').trim()).join('\n');
+      }
+      return st.innerHTML
+        .replace(/<br\s*\/?>/gi, '\n')
+        .replace(/<div>/gi, '\n')
+        .replace(/<\/div>/gi, '')
+        .trim();
+    }).join('\n\n');
+  }
+  return bodyEl.innerHTML
+    .replace(/<div[^>]*class="poem-width-handle[^"]*"[^>]*><\/div>/gi, '')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .trim();
+}
+
+function syncEditableToStore(editableEl) {
+  const field = editableEl?.dataset?.editable;
+  if (!field) return;
+  if (field === 'title') {
+    store.getActivePage().title = editableEl.innerHTML.replace(/<br\s*\/?>/gi, ' ').trim();
+  } else if (field === 'subtitle') {
+    store.getActivePage().subtitle = editableEl.innerHTML.replace(/<br\s*\/?>/gi, ' ').trim();
+  } else if (field === 'poet') {
+    store.getActivePage().poet = editableEl.innerHTML.replace(/<br\s*\/?>/gi, ' ').trim();
+  } else if (field === 'translation') {
+    store.getActivePage().translation = editableEl.innerHTML.replace(/<br\s*\/?>/gi, '\n').trim();
+  } else if (field === 'body') {
+    store.getActivePage().body = serializeEditableBody(editableEl);
+  }
+  store.save();
+  renderPagesSidebar();
+  if (activeTab === 'content') renderInspector();
+}
+
+canvasViewportEl.addEventListener('input', (e) => {
+  const editable = e.target.closest('[data-editable]');
+  if (editable) syncEditableToStore(editable);
+});
+
+function applyPageSelectionStyle(styleProp, styleVal, mode = 'span') {
+  const sel = window.getSelection?.();
+  const targetRange = (sel && sel.rangeCount > 0 && !sel.isCollapsed) ? sel.getRangeAt(0) : savedPageRange;
+  if (!targetRange) return;
+  const editable = findEditableForRange(targetRange);
+  if (!editable) return;
+
+  // Focus the contenteditable element so document.execCommand works even after clicking <select> or <input type="color">
+  applyingPageStyle = true;
+  try {
+    editable.focus({ preventScroll: true });
+    sel.removeAllRanges();
+    sel.addRange(targetRange);
+    const range = sel.getRangeAt(0);
+
+    if (mode === 'clear') {
+      const txt = range.toString();
+      range.deleteContents();
+      const tn = document.createTextNode(txt);
+      range.insertNode(tn);
+      const newRange = document.createRange();
+      newRange.selectNodeContents(tn);
+      sel.removeAllRanges();
+      sel.addRange(newRange);
+      savedPageRange = newRange.cloneRange();
+    } else {
+      const makeStyledSpan = () => {
+        const el = document.createElement('span');
+        if (mode === 'bold') el.style.fontWeight = 'bold';
+        else if (mode === 'italic') el.style.fontStyle = 'italic';
+        else if (mode === 'underline') el.style.textDecoration = 'underline';
+        else el.style[styleProp] = styleVal;
+        return el;
+      };
+
+      const frag = range.extractContents();
+      if (frag.querySelector('div, p, h1, h2')) {
+        // Multi-line selection: wrap each text node inside the extracted fragment so block/line structure stays intact
+        const walker = document.createTreeWalker(frag, NodeFilter.SHOW_TEXT);
+        const textNodes = [];
+        let n;
+        while ((n = walker.nextNode())) {
+          if (n.nodeValue && n.nodeValue.trim() !== '') textNodes.push(n);
+        }
+        const createdSpans = [];
+        textNodes.forEach(tn => {
+          const sp = makeStyledSpan();
+          tn.parentNode.insertBefore(sp, tn);
+          sp.appendChild(tn);
+          createdSpans.push(sp);
+        });
+        range.insertNode(frag);
+        if (createdSpans.length > 0) {
+          const newRange = document.createRange();
+          newRange.setStartBefore(createdSpans[0]);
+          newRange.setEndAfter(createdSpans[createdSpans.length - 1]);
+          sel.removeAllRanges();
+          sel.addRange(newRange);
+          savedPageRange = newRange.cloneRange();
+          positionFloatingEditorBar(newRange);
+        }
+      } else {
+        const el = makeStyledSpan();
+        el.appendChild(frag);
+        range.insertNode(el);
+        const newRange = document.createRange();
+        newRange.selectNodeContents(el);
+        sel.removeAllRanges();
+        sel.addRange(newRange);
+        savedPageRange = newRange.cloneRange();
+        positionFloatingEditorBar(newRange);
+      }
+    }
+
+    // Sync all editable fields on the active page
+    const activeWrap = canvasViewportEl.querySelector(`[data-page-idx="${store.state.activePageIndex}"]`);
+    activeWrap?.querySelectorAll('[data-editable]').forEach(ed => syncEditableToStore(ed));
+  } finally {
+    setTimeout(() => { applyingPageStyle = false; }, 50);
+  }
+}
+
+if (floatingEditorBarEl) {
+  floatingEditorBarEl.addEventListener('mousedown', (e) => {
+    capturePageSelection();
+    if (e.target.closest('.rt-btn') || e.target.closest('.font-picker-trigger') || e.target.closest('.font-picker-item')) {
+      e.preventDefault();
+    }
+  });
+
+  floatingEditorBarEl.addEventListener('click', (e) => {
+    const fpToggle = e.target.closest('[data-fp-toggle]');
+    if (fpToggle) {
+      e.stopPropagation();
+      const menu = document.getElementById(`fp-menu-${fpToggle.dataset.fpToggle}`);
+      document.querySelectorAll('.font-picker-menu').forEach(m => { if (m !== menu) m.classList.add('hidden'); });
+      menu?.classList.toggle('hidden');
+      return;
+    }
+    const fpPick = e.target.closest('[data-fp-pick]');
+    if (fpPick) {
+      e.stopPropagation();
+      document.getElementById(`fp-menu-${fpPick.dataset.fpPick}`)?.classList.add('hidden');
+      const f = FONTS.find(item => item.id === fpPick.dataset.fontId);
+      if (f) applyPageSelectionStyle('fontFamily', f.css.replace(/"/g, "'"));
+      return;
+    }
+    const rtBtn = e.target.closest('[data-page-rt]');
+    if (rtBtn) {
+      applyPageSelectionStyle('', '', rtBtn.dataset.pageRt);
+    }
+  });
+
+  floatingEditorBarEl.addEventListener('change', (e) => {
+    if (e.target.id === 'page-rt-size' && e.target.value) {
+      applyPageSelectionStyle('fontSize', `${e.target.value}pt`);
+      e.target.value = '';
+    } else if (e.target.id === 'page-rt-color') {
+      applyPageSelectionStyle('color', e.target.value);
+    }
+  });
+}
 
 // =========================================================
 // RIGHT INSPECTOR (4 TABS)
@@ -565,7 +840,7 @@ function renderInspector() {
         ` : `
           <div class="form-group">
             <label>Shayari / Nazm / Body Text</label>
-            <textarea rows="8" data-page-bind="body" placeholder="Write your verse here... Blank line creates a new stanza.">${escAttr(page.body)}</textarea>
+            <textarea id="page-body-textarea" rows="8" data-page-bind="body" placeholder="Write your verse here... Blank line creates a new stanza.">${escAttr(page.body)}</textarea>
           </div>
         `}
         <div class="form-group">
@@ -587,6 +862,7 @@ function renderInspector() {
       </div>
     `;
   } else if (activeTab === 'typography') {
+    const langFonts = getFontsForLanguage(book.language);
     const titleSize = page.titleSizePt ?? (page.type === 'cover' ? 28 : book.typography.titleSizePt);
     const bodySize = page.bodySizePt ?? book.typography.bodySizePt;
     const lineHeight = page.lineHeight ?? book.typography.lineHeight;
@@ -600,25 +876,19 @@ function renderInspector() {
         <div class="section-title">Font &amp; Size</div>
         <div class="form-group">
           <label>Title Font</label>
-          <select data-page-bind="titleFont">
-            <option value="">Theme Default</option>
-            ${FONTS.map(f => `<option value="${f.id}" ${page.titleFont === f.id ? 'selected' : ''}>${f.name}</option>`).join('')}
-          </select>
+          ${renderFontPicker('titleFont', page.titleFont, book.language, 'Theme Default')}
         </div>
         <div class="form-group">
           <label>Title Size (pt)</label>
           <div class="stepper">
-            <button type="button" data-step-prop="titleSizePt" data-step="-1" data-min="10" data-max="60" data-curr="${titleSize}">−</button>
+            <button type="button" data-step-prop="titleSizePt" data-step="-1" data-min="10" max="60" data-max="60" data-curr="${titleSize}">−</button>
             <input type="number" min="10" max="60" step="1" data-page-num="titleSizePt" value="${titleSize}" />
             <button type="button" data-step-prop="titleSizePt" data-step="1" data-min="10" data-max="60" data-curr="${titleSize}">+</button>
           </div>
         </div>
         <div class="form-group">
           <label>Body / Shayari Font</label>
-          <select data-page-bind="bodyFont">
-            <option value="">Theme Default</option>
-            ${FONTS.map(f => `<option value="${f.id}" ${page.bodyFont === f.id ? 'selected' : ''}>${f.name}</option>`).join('')}
-          </select>
+          ${renderFontPicker('bodyFont', page.bodyFont, book.language, 'Theme Default')}
         </div>
         <div class="form-group">
           <label>Body Size (pt)</label>
@@ -1040,8 +1310,70 @@ inspectorBodyEl.addEventListener('input', (e) => {
   }
 });
 
+function saveBodySelection() {
+  const ta = document.getElementById('page-body-textarea');
+  if (!ta) return;
+  if (ta.selectionStart !== ta.selectionEnd) {
+    lastBodySelection = { start: ta.selectionStart, end: ta.selectionEnd };
+  }
+}
+
+inspectorBodyEl.addEventListener('mouseup', saveBodySelection);
+inspectorBodyEl.addEventListener('keyup', saveBodySelection);
+inspectorBodyEl.addEventListener('select', saveBodySelection);
+inspectorBodyEl.addEventListener('mousedown', (e) => {
+  if (e.target.closest('.rt-btn') || e.target.closest('.font-picker')) {
+    saveBodySelection();
+    if (e.target.closest('.rt-btn')) e.preventDefault();
+  }
+});
+
+function applySelectionStyle(styleProp, styleVal, wrapTag = 'span') {
+  const ta = document.getElementById('page-body-textarea');
+  if (!ta) return;
+  let start = ta.selectionStart;
+  let end = ta.selectionEnd;
+  if (start === end && lastBodySelection.start !== lastBodySelection.end) {
+    start = lastBodySelection.start;
+    end = lastBodySelection.end;
+  }
+  if (start === end) {
+    alert('Please highlight/select the words in the Shayari / Nazm box first.');
+    return;
+  }
+  const text = ta.value;
+  const selected = text.slice(start, end);
+  let replacement = selected;
+  if (wrapTag === 'clear') {
+    replacement = selected.replace(/<\/?(span|b|i|u|strong|em)(\s+style="[^"]*")?\s*>/gi, '');
+  } else if (wrapTag === 'b' || wrapTag === 'i' || wrapTag === 'u') {
+    replacement = `<${wrapTag}>${selected}</${wrapTag}>`;
+  } else {
+    replacement = `<span style="${styleProp}:${styleVal};">${selected}</span>`;
+  }
+  const updated = text.slice(0, start) + replacement + text.slice(end);
+  ta.value = updated;
+  lastBodySelection = { start, end: start + replacement.length };
+  store.updateActivePage({ body: updated });
+}
+
 inspectorBodyEl.addEventListener('change', (e) => {
   const el = e.target;
+  if (el.id === 'rt-font' && el.value) {
+    const f = FONTS.find(item => item.id === el.value);
+    if (f) applySelectionStyle('font-family', f.css.replace(/"/g, "'"));
+    el.value = '';
+    return;
+  }
+  if (el.id === 'rt-size' && el.value) {
+    applySelectionStyle('font-size', `${el.value}pt`);
+    el.value = '';
+    return;
+  }
+  if (el.id === 'rt-color') {
+    applySelectionStyle('color', el.value);
+    return;
+  }
   if (el.dataset.pageNumSelect) {
     store.updateActivePage({ [el.dataset.pageNumSelect]: Number(el.value) });
   } else if (el.dataset.pageNum) {
@@ -1088,6 +1420,40 @@ inspectorBodyEl.addEventListener('change', (e) => {
 });
 
 inspectorBodyEl.addEventListener('click', (e) => {
+  const fpToggle = e.target.closest('[data-fp-toggle]');
+  if (fpToggle) {
+    e.stopPropagation();
+    const id = fpToggle.dataset.fpToggle;
+    const menu = document.getElementById(`fp-menu-${id}`);
+    document.querySelectorAll('.font-picker-menu').forEach(m => {
+      if (m !== menu) m.classList.add('hidden');
+    });
+    menu?.classList.toggle('hidden');
+    return;
+  }
+  const fpPick = e.target.closest('[data-fp-pick]');
+  if (fpPick) {
+    e.stopPropagation();
+    const pickerId = fpPick.dataset.fpPick;
+    const fontId = fpPick.dataset.fontId;
+    document.getElementById(`fp-menu-${pickerId}`)?.classList.add('hidden');
+    if (pickerId === 'rt-font' && fontId) {
+      const f = FONTS.find(item => item.id === fontId);
+      if (f) applySelectionStyle('font-family', f.css.replace(/"/g, "'"));
+    } else if (pickerId === 'titleFont' || pickerId === 'bodyFont') {
+      store.updateActivePage({ [pickerId]: fontId });
+    }
+    return;
+  }
+  const rtBtn = e.target.closest('[data-rt]');
+  if (rtBtn) {
+    const mode = rtBtn.dataset.rt;
+    if (mode === 'bold') applySelectionStyle('', '', 'b');
+    if (mode === 'italic') applySelectionStyle('', '', 'i');
+    if (mode === 'underline') applySelectionStyle('', '', 'u');
+    if (mode === 'clear') applySelectionStyle('', '', 'clear');
+    return;
+  }
   const stepBtn = e.target.closest('[data-step-prop]');
   if (stepBtn) {
     const prop = stepBtn.dataset.stepProp;
