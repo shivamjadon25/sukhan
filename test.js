@@ -207,4 +207,17 @@ test('TOC customization: leader, font size, row gap, showPoet, custom mode', () 
   assert(customToc.includes('10'));
 });
 
+test('Multi-page TOC slicing: tocStartEntry and tocMaxEntries', () => {
+  store.setActivePage(2);
+  store.updateActivePage({ tocCustomMode: false, tocStartEntry: 1, tocMaxEntries: 1 });
+  const tocPage1 = renderPageHTML(store.getActivePage(), 2, store.state, { trimSize: store.getTrimSize() });
+  assert(tocPage1.includes('Dedication'));
+  assert(!tocPage1.includes('Khamoshi'));
+
+  store.updateActivePage({ tocStartEntry: 2, tocMaxEntries: 1 });
+  const tocPage2 = renderPageHTML(store.getActivePage(), 2, store.state, { trimSize: store.getTrimSize() });
+  assert(tocPage2.includes('Khamoshi'));
+  assert(!tocPage2.includes('Dedication'));
+});
+
 console.log(`\nALL ${passed} TESTS PASSED`);

@@ -1,7 +1,7 @@
-import { TRIM_SIZES, THEMES, FONTS, PAGE_TYPES, LANGUAGES } from './data/presets.js?v=32';
-import { LINE_DIVIDERS, VECTOR_ARTS, PAGE_BORDERS, WATERMARK_VECTORS } from './data/vectors.js?v=32';
-import { store } from './state.js?v=32';
-import { renderPageHTML } from './renderer.js?v=32';
+import { TRIM_SIZES, THEMES, FONTS, PAGE_TYPES, LANGUAGES } from './data/presets.js?v=35';
+import { LINE_DIVIDERS, VECTOR_ARTS, PAGE_BORDERS, WATERMARK_VECTORS } from './data/vectors.js?v=35';
+import { store } from './state.js?v=35';
+import { renderPageHTML } from './renderer.js?v=35';
 
 let activeTab = 'content';
 let suppressInspectorRender = false;
@@ -535,10 +535,30 @@ function renderInspector() {
               <input type="checkbox" data-page-check="tocCustomMode" ${page.tocCustomMode ? 'checked' : ''} />
               Use Custom Manual Fehrist Entries
             </label>
+            ${!page.tocCustomMode ? `
+              <div class="form-grid">
+                <div class="form-group">
+                  <label>Start at Entry #</label>
+                  <input type="number" min="1" step="1" data-page-num="tocStartEntry" value="${page.tocStartEntry ?? 1}" />
+                </div>
+                <div class="form-group">
+                  <label>Entries Per Page (0=All)</label>
+                  <input type="number" min="0" step="1" data-page-num="tocMaxEntries" value="${page.tocMaxEntries ?? 0}" />
+                </div>
+              </div>
+              <button type="button" class="btn btn-secondary btn-xs" id="btn-add-next-toc">+ Add Next Fehrist Page (Multi-Page)</button>
+            ` : ''}
             ${page.tocCustomMode ? `
               <div class="form-group">
                 <label>Custom Entries (Title | Page# per line)</label>
                 <textarea rows="5" data-page-bind="body" placeholder="Khamoshi | 4&#10;Chaand aur Shaam | 5">${escAttr(page.body)}</textarea>
+              </div>
+              <div class="form-grid" style="align-items:end;">
+                <div class="form-group">
+                  <label>Number of Fehrist Pages</label>
+                  <input id="toc-manual-page-count" type="number" min="1" max="15" step="1" value="2" />
+                </div>
+                <button type="button" class="btn btn-secondary btn-xs" id="btn-split-manual-toc" style="height:32px;justify-content:center;">Split Across Pages</button>
               </div>
             ` : ''}
           </div>
@@ -1178,6 +1198,51 @@ inspectorBodyEl.addEventListener('click', (e) => {
     store.updateActivePage({ letterSpacing: 0, wordSpacing: 0 });
     return;
   }
+  if (e.target.id === 'btn-split-manual-toc') {
+    const curr = store.getActivePage();
+    if (!curr) return;
+    const numPages = Math.max(1, Math.min(15, Number(document.getElementById('toc-manual-page-count')?.value) || 2));
+    const lines = (curr.body || '').split('\n').filter(l => l.trim());
+    if (lines.length === 0 || numPages <= 1) return;
+    const perPage = Math.ceil(lines.length / numPages);
+    store.updateActivePage({ body: lines.slice(0, perPage).join('\n') });
+    for (let i = 1; i < numPages; i++) {
+      const chunk = lines.slice(i * perPage, (i + 1) * perPage);
+      if (chunk.length === 0) break;
+      const copy = JSON.parse(JSON.stringify(curr));
+      delete copy.id;
+      copy.title = '';
+      copy.subtitle = '';
+      copy.topDivider = 'none';
+      copy.titleDivider = 'none';
+      copy.tocCustomMode = true;
+      copy.body = chunk.join('\n');
+      copy.layers = [];
+      store.addPage(copy);
+    }
+    return;
+  }
+  if (e.target.id === 'btn-add-next-toc') {
+    const curr = store.getActivePage();
+    if (!curr) return;
+    const start = Number(curr.tocStartEntry) || 1;
+    let maxPer = Number(curr.tocMaxEntries) || 0;
+    if (maxPer <= 0) {
+      maxPer = 16;
+      store.updateActivePage({ tocMaxEntries: maxPer });
+    }
+    const copy = JSON.parse(JSON.stringify(curr));
+    delete copy.id;
+    copy.title = '';
+    copy.subtitle = '';
+    copy.topDivider = 'none';
+    copy.titleDivider = 'none';
+    copy.tocStartEntry = start + maxPer;
+    copy.tocMaxEntries = maxPer;
+    copy.layers = [];
+    store.addPage(copy);
+    return;
+  }
   if (e.target.id === 'btn-center-layer' && store.state.selectedLayerId) {
     store.updateLayer(store.state.selectedLayerId, { x: 50, y: 50 });
     return;
@@ -1259,28 +1324,51 @@ document.getElementById('btn-qa-submit').addEventListener('click', () => {
   const poet = document.getElementById('qa-poet').value.trim();
   const subtitle = document.getElementById('qa-subtitle').value.trim();
   const translation = document.getElementById('qa-translation').value.trim();
+  const numPages = Math.max(1, Math.min(20, Number(document.getElementById('qa-pages')?.value) || 1));
 
   if (!body) {
     alert('Please enter your shayari or nazm text.');
     return;
   }
 
-  store.addPage({
-    type,
-    dir,
-    title: title || 'Untitled',
-    body,
-    poet,
-    subtitle,
-    translation,
-    bodyFont: dir === 'rtl' ? 'nastaliq' : ''
-  });
+  if (numPages === 1) {
+    store.addPage({
+      type,
+      dir,
+      title: title || 'Untitled',
+      body,
+      poet,
+      subtitle,
+      translation,
+      bodyFont: dir === 'rtl' ? 'nastaliq' : ''
+    });
+  } else {
+    const stanzas = body.replace(/\r\n/g, '\n').split(/\n\s*\n/);
+    const chunks = stanzas.length >= numPages ? stanzas : body.replace(/\r\n/g, '\n').split('\n');
+    const sep = stanzas.length >= numPages ? '\n\n' : '\n';
+    const perPage = Math.ceil(chunks.length / numPages);
+    for (let i = 0; i < numPages; i++) {
+      const part = chunks.slice(i * perPage, (i + 1) * perPage).join(sep).trim();
+      if (!part) continue;
+      store.addPage({
+        type,
+        dir,
+        title: i === 0 ? (title || 'Untitled') : '',
+        body: part,
+        poet: i === numPages - 1 ? poet : '',
+        subtitle: i === 0 ? subtitle : '',
+        translation: i === numPages - 1 ? translation : '',
+        bodyFont: dir === 'rtl' ? 'nastaliq' : ''
+      });
+    }
+  }
 
   document.getElementById('qa-title').value = '';
   document.getElementById('qa-body').value = '';
   document.getElementById('qa-poet').value = '';
   document.getElementById('qa-subtitle').value = '';
   document.getElementById('qa-translation').value = '';
+  if (document.getElementById('qa-pages')) document.getElementById('qa-pages').value = '1';
   quickAddModal.classList.add('hidden');
 });
 

@@ -1,4 +1,4 @@
-import { THEMES, TRIM_SIZES, LANGUAGES, SAMPLE_PAGES } from './data/presets.js?v=32';
+import { THEMES, TRIM_SIZES, LANGUAGES, SAMPLE_PAGES } from './data/presets.js?v=35';
 
 const STORAGE_KEY = 'sukhan_bookmaker_v1';
 
@@ -60,6 +60,8 @@ export function createPage(overrides = {}, bookDefaults = {}) {
     tocShowNumbers: true,
     tocIncludeTypes: ['shayari', 'nazm', 'ghazal', 'dedication', 'quote'],
     tocCustomMode: false,
+    tocStartEntry: 1,
+    tocMaxEntries: 0,
     layers: [],
     ...overrides
   };

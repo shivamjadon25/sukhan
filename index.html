@@ -4,8 +4,8 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Sukhan | Poetry &amp; Shayari Book Formatter</title>
-  <link rel="stylesheet" href="styles/main.css?v=32" />
-  <link rel="stylesheet" href="styles/print.css?v=32" media="print" />
+  <link rel="stylesheet" href="styles/main.css?v=35" />
+  <link rel="stylesheet" href="styles/print.css?v=35" media="print" />
   <style id="dynamic-print-page-style"></style>
 </head>
 <body>
@@ -141,6 +141,10 @@
           </div>
         </div>
         <div class="form-group">
+          <label>How Many Pages to Split Content Across</label>
+          <input id="qa-pages" type="number" min="1" max="20" step="1" value="1" />
+        </div>
+        <div class="form-group">
           <label>Translation / Meaning (optional)</label>
           <textarea id="qa-translation" rows="2" placeholder="Optional English meaning or footnote..."></textarea>
         </div>
@@ -167,6 +171,6 @@
     </div>
   </div>
 
-  <script type="module" src="js/app.js?v=32"></script>
+  <script type="module" src="js/app.js?v=35"></script>
 </body>
 </html>

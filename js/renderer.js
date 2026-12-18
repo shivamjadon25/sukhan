@@ -1,5 +1,5 @@
-import { FONTS, THEMES } from './data/presets.js?v=32';
-import { LINE_DIVIDERS, VECTOR_ARTS, WATERMARK_VECTORS, renderBorderSVG } from './data/vectors.js?v=32';
+import { FONTS, THEMES } from './data/presets.js?v=35';
+import { LINE_DIVIDERS, VECTOR_ARTS, WATERMARK_VECTORS, renderBorderSVG } from './data/vectors.js?v=35';
 
 function esc(str = '') {
   return String(str)
@@ -80,8 +80,14 @@ function renderTOC(page, pages, book, accentColor) {
     .map((p, idx) => ({ page: p, num: idx + 1 }))
     .filter(item => allowedTypes.includes(item.page.type));
 
-  if (entries.length === 0) {
-    return `<p style="opacity:0.6;font-style:italic;">Add Shayari, Nazms, or Ghazals to populate the Table of Contents automatically.</p>`;
+  const startIdx = Math.max(0, (Number(page.tocStartEntry) || 1) - 1);
+  const maxEntries = Number(page.tocMaxEntries) || 0;
+  const pagedEntries = maxEntries > 0
+    ? entries.slice(startIdx, startIdx + maxEntries)
+    : entries.slice(startIdx);
+
+  if (pagedEntries.length === 0) {
+    return `<p style="opacity:0.6;font-style:italic;">No entries in this Fehrist page range (adjust Start Entry # or add more Shayari/Ghazal pages).</p>`;
   }
 
   const gap = page.tocRowGapPt ?? 7;
@@ -94,7 +100,7 @@ function renderTOC(page, pages, book, accentColor) {
   const showNums = page.tocShowNumbers !== false;
 
   return `<div class="toc-list" style="gap:${gap}pt;">
-    ${entries.map(({ page: entry, num }) => `
+    ${pagedEntries.map(({ page: entry, num }) => `
       <div class="toc-row" style="font-size:${fSize}pt;">
         <span class="toc-title">${esc(entry.title || 'Untitled')}${showPoet && entry.poet ? ` <span class="toc-poet">${esc(entry.poet)}</span>` : ''}</span>
         ${showNums ? `<span class="toc-dots" style="${borderCss}"></span><span class="toc-num">${formatPageNumber(num, book.pageNumbering.format)}</span>` : ''}
