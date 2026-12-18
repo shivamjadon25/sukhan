@@ -1,5 +1,5 @@
-import { FONTS, THEMES } from './data/presets.js?v=57';
-import { LINE_DIVIDERS, VECTOR_ARTS, WATERMARK_VECTORS, renderBorderSVG } from './data/vectors.js?v=57';
+import { FONTS, THEMES } from './data/presets.js?v=58';
+import { LINE_DIVIDERS, VECTOR_ARTS, WATERMARK_VECTORS, renderBorderSVG } from './data/vectors.js?v=58';
 
 function esc(str = '') {
   return String(str)
@@ -270,10 +270,18 @@ export function renderPageHTML(page, pageIndex, state, options = {}) {
       const lFont = layer.fontId ? getFontCss(layer.fontId) : bodyFont;
       const lSize = layer.fontSizePt ?? bodySize;
       const lLineH = layer.lineHeight ?? lineHeight;
+      const lLetter = layer.letterSpacing ?? letterSpacing;
+      const lWord = layer.wordSpacing ?? wordSpacing;
+      const lStanzaGap = layer.stanzaGapPt ?? stanzaGap;
       const lAlign = layer.textAlign || 'center';
-      const lHtml = formatStanzas(layer.text || '', stanzaGap, false);
-      return `<div class="${cls} layer-content-block" data-layer-id="${layer.id}" style="${style}width:${layer.widthPct || 60}%;font-family:${lFont};font-size:${lSize}pt;line-height:${lLineH};color:${layer.color || textColor};text-align:${lAlign};">
-        <div class="layer-content-inner" ${interactive && editingField === 'all' ? `contenteditable="true" data-editable-layer="${layer.id}"` : ''}>${lHtml || 'New Content Area'}</div>
+      const lEqual = !!layer.equalWidthShers;
+      const lIsAuto = layer.widthPct === 'auto';
+      const lWidthCss = lIsAuto ? 'width:auto;' : `width:${layer.widthPct || 60}%;`;
+      const lIndentL = layer.bodyIndentLeft || 0;
+      const lIndentR = layer.bodyIndentRight || 0;
+      const lHtml = formatStanzas(layer.text || '', lStanzaGap, lEqual);
+      return `<div class="${cls} layer-content-block" data-layer-id="${layer.id}" dir="${layer.dir || page.dir || 'ltr'}" style="${style}${lWidthCss}max-width:100%;font-family:${lFont};font-size:${lSize}pt;line-height:${lLineH};letter-spacing:${lLetter}px;word-spacing:${lWord}px;color:${layer.color || textColor};text-align:${lAlign};padding-left:${lIndentL}mm;padding-right:${lIndentR}mm;box-sizing:border-box;">
+        <div class="layer-content-inner piece-body ${lEqual ? 'equal-shers' : ''}" data-auto-width="${lIsAuto ? 'true' : 'false'}" style="width:100%;text-align:${lAlign};" ${interactive && editingField === 'all' ? `contenteditable="true" data-editable-layer="${layer.id}"` : ''}>${lHtml || 'New Content Area'}</div>
         ${isSelected ? '<div class="layer-resize-handle" data-resize="true"></div>' : ''}
       </div>`;
     }

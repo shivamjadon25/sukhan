@@ -1,7 +1,7 @@
-import { TRIM_SIZES, THEMES, FONTS, PAGE_TYPES, LANGUAGES, getFontsForLanguage } from './data/presets.js?v=57';
-import { LINE_DIVIDERS, VECTOR_ARTS, PAGE_BORDERS, WATERMARK_VECTORS } from './data/vectors.js?v=57';
-import { store } from './state.js?v=57';
-import { renderPageHTML } from './renderer.js?v=57';
+import { TRIM_SIZES, THEMES, FONTS, PAGE_TYPES, LANGUAGES, getFontsForLanguage } from './data/presets.js?v=58';
+import { LINE_DIVIDERS, VECTOR_ARTS, PAGE_BORDERS, WATERMARK_VECTORS } from './data/vectors.js?v=58';
+import { store } from './state.js?v=58';
+import { renderPageHTML } from './renderer.js?v=58';
 
 let activeTab = 'content';
 let suppressInspectorRender = false;
@@ -256,6 +256,12 @@ function applyAutoPoemWidth(containerEl) {
       const targetW = Math.min(maxAvail, Math.ceil(maxLineW + padL + padR + 2));
       bodyEl.style.display = 'block';
       bodyEl.style.width = `${targetW}px`;
+      const parentLayer = bodyEl.closest('.layer-content-block');
+      if (parentLayer) {
+        const lcs = getComputedStyle(parentLayer);
+        const lPad = (parseFloat(lcs.paddingLeft) || 0) + (parseFloat(lcs.paddingRight) || 0);
+        parentLayer.style.width = `${Math.ceil(maxLineW + lPad + 2)}px`;
+      }
     }
   });
 }
@@ -1178,9 +1184,13 @@ function renderInspector() {
               </div>
             </div>
             <div class="form-group">
-              <label>Width (${selectedLayer.widthPct || 60}%)</label>
-              <input type="range" min="15" max="100" step="1" data-layer-num="widthPct" value="${selectedLayer.widthPct || 60}" />
+              <label>Width (${selectedLayer.widthPct === 'auto' ? 'Auto' : (selectedLayer.widthPct || 60) + '%'})</label>
+              <input type="range" min="15" max="100" step="1" data-layer-num="widthPct" value="${selectedLayer.widthPct === 'auto' ? 65 : (selectedLayer.widthPct || 60)}" />
             </div>
+            <label class="checkbox-row">
+              <input type="checkbox" data-layer-check="equalWidthShers" ${selectedLayer.equalWidthShers ? 'checked' : ''} />
+              Match Longest Line (Justify)
+            </label>
           ` : selectedLayer.kind === 'text' ? `
             <div class="form-group">
               <label>Text Content</label>
@@ -1495,6 +1505,12 @@ inspectorBodyEl.addEventListener('change', (e) => {
     const tid = el.dataset.tocInclude;
     const next = el.checked ? [...new Set([...curr, tid])] : curr.filter(x => x !== tid);
     store.updateActivePage({ tocIncludeTypes: next });
+  } else if (el.dataset.layerCheck && store.state.selectedLayerId) {
+    const patch = { [el.dataset.layerCheck]: el.checked };
+    if (el.dataset.layerCheck === 'equalWidthShers' && el.checked) {
+      patch.widthPct = 'auto';
+    }
+    store.updateLayer(store.state.selectedLayerId, patch);
   } else if (el.dataset.pageCheck) {
     store.updateActivePage({ [el.dataset.pageCheck]: el.checked });
   } else if (el.dataset.marginMirror !== undefined) {
@@ -1657,10 +1673,19 @@ inspectorBodyEl.addEventListener('click', (e) => {
       text: page.body || 'Copied content...',
       x: 50,
       y: 75,
-      widthPct: typeof page.poemWidthPct === 'number' ? page.poemWidthPct : 65,
+      widthPct: page.poemWidthPct ?? 72,
       fontSizePt: page.bodySizePt ?? store.state.book.typography.bodySizePt,
       fontId: page.bodyFont || '',
+      lineHeight: page.lineHeight ?? store.state.book.typography.lineHeight,
+      letterSpacing: page.letterSpacing ?? store.state.book.typography.letterSpacing,
+      wordSpacing: page.wordSpacing ?? 0,
+      stanzaGapPt: page.stanzaGapPt ?? 12,
       textAlign: page.textAlign || 'center',
+      equalWidthShers: !!page.equalWidthShers,
+      bodyIndentLeft: page.bodyIndentLeft || 0,
+      bodyIndentRight: page.bodyIndentRight || 0,
+      color: page.customText || '',
+      dir: page.dir || 'ltr',
       opacity: 1
     });
     activeTab = 'vectors';
