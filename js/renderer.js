@@ -1,5 +1,5 @@
-import { FONTS, THEMES } from './data/presets.js?v=45';
-import { LINE_DIVIDERS, VECTOR_ARTS, WATERMARK_VECTORS, renderBorderSVG } from './data/vectors.js?v=45';
+import { FONTS, THEMES } from './data/presets.js?v=47';
+import { LINE_DIVIDERS, VECTOR_ARTS, WATERMARK_VECTORS, renderBorderSVG } from './data/vectors.js?v=47';
 
 function esc(str = '') {
   return String(str)
@@ -321,7 +321,7 @@ export function renderPageHTML(page, pageIndex, state, options = {}) {
 
             ${bodyContentHTML ? `<div class="piece-body ${page.equalWidthShers ? 'equal-shers' : ''}" ${interactive && page.type !== 'toc' ? 'contenteditable="true" data-editable="body"' : ''} data-auto-width="${poemWidth === 'auto' ? 'true' : 'false'}" style="font-family:${bodyFont};font-size:${bodySize}pt;line-height:${lineHeight};letter-spacing:${letterSpacing}px;word-spacing:${wordSpacing}px;text-align:${page.textAlign || 'center'};${widthCss}max-width:100%;padding-left:${indentL}mm;padding-right:${indentR}mm;box-sizing:border-box;${bodyBlockMargins}">${bodyContentHTML}${interactive ? '<div class="poem-width-handle poem-width-handle-r" contenteditable="false" data-poem-resize="right" title="Drag to change poem width"></div><div class="poem-width-handle poem-width-handle-l" contenteditable="false" data-poem-resize="left" title="Drag to change poem width"></div>' : ''}</div>` : ''}
 
-            ${page.poet ? `<div class="piece-poet" style="color:${accentColor};font-family:${titleFont};">${esc(page.poet)}</div>` : ''}
+            ${page.poet ? `<div class="piece-poet" ${interactive ? 'contenteditable="true" data-editable="poet"' : ''} style="color:${accentColor};font-family:${titleFont};">${sanitizeInlineHTML(page.poet)}</div>` : ''}
 
             ${page.type !== 'cover' && bottomDividerObj && bottomDividerObj.svg ? `<div class="ornament-divider bottom-divider" style="color:${accentColor};">${bottomDividerObj.svg}</div>` : ''}
 

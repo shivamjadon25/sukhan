@@ -1,7 +1,7 @@
-import { TRIM_SIZES, THEMES, FONTS, PAGE_TYPES, LANGUAGES, getFontsForLanguage } from './data/presets.js?v=45';
-import { LINE_DIVIDERS, VECTOR_ARTS, PAGE_BORDERS, WATERMARK_VECTORS } from './data/vectors.js?v=45';
-import { store } from './state.js?v=45';
-import { renderPageHTML } from './renderer.js?v=45';
+import { TRIM_SIZES, THEMES, FONTS, PAGE_TYPES, LANGUAGES, getFontsForLanguage } from './data/presets.js?v=47';
+import { LINE_DIVIDERS, VECTOR_ARTS, PAGE_BORDERS, WATERMARK_VECTORS } from './data/vectors.js?v=47';
+import { store } from './state.js?v=47';
+import { renderPageHTML } from './renderer.js?v=47';
 
 let activeTab = 'content';
 let suppressInspectorRender = false;
@@ -731,7 +731,7 @@ function renderInspector() {
           <div class="form-group">
             <label>Page Type</label>
             <select data-page-bind="type">
-              ${PAGE_TYPES.map(t => `<option value="${t.id}" ${page.type === t.id ? 'selected' : ''}>${t.icon} ${t.name}</option>`).join('')}
+              ${PAGE_TYPES.map(t => `<option value="${t.id}" ${page.type === t.id ? 'selected' : ''}>${t.name}</option>`).join('')}
             </select>
           </div>
           <div class="form-group">

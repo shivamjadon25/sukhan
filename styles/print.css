@@ -42,7 +42,8 @@
   .center-guide,
   .poem-width-handle,
   .layer-resize-handle,
-  .block-move-pill {
+  .block-move-pill,
+  [data-editable]:empty {
     display: none !important;
   }
 

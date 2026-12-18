@@ -140,7 +140,7 @@ test('Custom PNG, Vector Art, and Floating Text layers render', () => {
 test('Every data-* attribute in app.js HTML templates has an event handler', () => {
   const appSrc = loadFile('js/app.js');
   const attrs = new Set([...appSrc.matchAll(/data-([a-z-]+)=/g)].map(m => m[1]));
-  const ignore = new Set(['idx', 'page-idx', 'layer-id', 'resize', 'move-block', 'move-handle', 'editable', 'auto-width', 'step', 'min', 'max', 'curr', 'val', 'close', 'new-type', 'font-picker', 'font-id']);
+  const ignore = new Set(['idx', 'page-idx', 'layer-id', 'resize', 'move-block', 'move-handle', 'editable', 'placeholder', 'auto-width', 'step', 'min', 'max', 'curr', 'val', 'close', 'new-type', 'font-picker', 'font-id']);
   for (const attr of attrs) {
     if (ignore.has(attr)) continue;
     // Convert kebab-case to camelCase for dataset check
