@@ -781,16 +781,6 @@ textarea {
   flex-shrink: 0;
 }
 
-.book-page.texture-grain::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  opacity: 0.04;
-  background-image: radial-gradient(#000 0.6px, transparent 0.6px);
-  background-size: 4px 4px;
-}
-
 .book-page.texture-vignette::after {
   content: "";
   position: absolute;
