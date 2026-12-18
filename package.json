@@ -1,0 +1,9 @@
+{
+  "name": "sukhan-bookmaker",
+  "version": "1.0.0",
+  "description": "Poetry & Shayari Book Formatter for Print-Ready PDF",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  }
+}

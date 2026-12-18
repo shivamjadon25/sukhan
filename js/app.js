@@ -1,0 +1,1463 @@
+import { TRIM_SIZES, THEMES, FONTS, PAGE_TYPES, LANGUAGES } from './data/presets.js?v=32';
+import { LINE_DIVIDERS, VECTOR_ARTS, PAGE_BORDERS, WATERMARK_VECTORS } from './data/vectors.js?v=32';
+import { store } from './state.js?v=32';
+import { renderPageHTML } from './renderer.js?v=32';
+
+let activeTab = 'content';
+let suppressInspectorRender = false;
+let lastScrolledPageIdx = -1;
+
+// DOM refs
+const pagesListEl = document.getElementById('pages-list');
+const pageCountEl = document.getElementById('page-count');
+const canvasViewportEl = document.getElementById('canvas-viewport');
+const inspectorBodyEl = document.getElementById('inspector-body');
+const printContainerEl = document.getElementById('print-container');
+const dynamicPrintStyleEl = document.getElementById('dynamic-print-page-style');
+const badgeThemeSizeEl = document.getElementById('badge-theme-size');
+const zoomLabelEl = document.getElementById('zoom-label');
+const addPageDropdownEl = document.getElementById('add-page-dropdown');
+
+// Escape helper for form values
+function escAttr(str = '') {
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+// =========================================================
+// RENDER ALL
+// =========================================================
+function renderAll() {
+  const state = store.state;
+  const theme = store.getTheme();
+  const trim = store.getTrimSize();
+
+  badgeThemeSizeEl.textContent = `${theme.name} • ${trim.widthMm}×${trim.heightMm}mm`;
+  zoomLabelEl.textContent = `${Math.round(state.zoom * 100)}%`;
+
+  renderPagesSidebar();
+  renderCanvas();
+  if (!suppressInspectorRender) {
+    renderInspector();
+  }
+
+  if (lastScrolledPageIdx !== state.activePageIndex) {
+    lastScrolledPageIdx = state.activePageIndex;
+    const activePageEl = canvasViewportEl.querySelector(`[data-page-idx="${state.activePageIndex}"]`);
+    if (activePageEl && typeof activePageEl.scrollIntoView === 'function') {
+      activePageEl.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' });
+    }
+    const activeCardEl = pagesListEl.querySelector('.page-card.active');
+    if (activeCardEl && typeof activeCardEl.scrollIntoView === 'function') {
+      activeCardEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+  }
+}
+
+// =========================================================
+// LEFT SIDEBAR: PAGES LIST
+// =========================================================
+function renderPagesSidebar() {
+  const state = store.state;
+  pageCountEl.textContent = state.pages.length;
+
+  pagesListEl.innerHTML = state.pages.map((p, idx) => {
+    const typeInfo = PAGE_TYPES.find(t => t.id === p.type) || { name: p.type, icon: '📄' };
+    const isActive = idx === state.activePageIndex;
+    return `
+      <div class="page-card ${isActive ? 'active' : ''}" data-idx="${idx}">
+        <div class="page-card-top">
+          <span class="page-card-num">Page ${idx + 1}</span>
+          <span class="page-card-type">${typeInfo.name}</span>
+        </div>
+        <div class="page-card-title">${escAttr(p.title || (p.body ? p.body.slice(0, 28) : 'Untitled Page'))}</div>
+        <div class="page-card-actions">
+          <button class="mini-btn" data-act="up" data-idx="${idx}" title="Move Up" ${idx === 0 ? 'disabled' : ''}>↑</button>
+          <button class="mini-btn" data-act="down" data-idx="${idx}" title="Move Down" ${idx === state.pages.length - 1 ? 'disabled' : ''}>↓</button>
+          <button class="mini-btn" data-act="dup" data-idx="${idx}" title="Duplicate">Copy</button>
+          <button class="mini-btn" data-act="del" data-idx="${idx}" title="Delete" ${state.pages.length <= 1 ? 'disabled' : ''}>×</button>
+        </div>
+      </div>
+    `;
+  }).join('');
+}
+
+pagesListEl.addEventListener('click', (e) => {
+  const actBtn = e.target.closest('[data-act]');
+  if (actBtn) {
+    e.stopPropagation();
+    const idx = Number(actBtn.dataset.idx);
+    const act = actBtn.dataset.act;
+    if (act === 'up') store.movePage(idx, idx - 1);
+    if (act === 'down') store.movePage(idx, idx + 1);
+    if (act === 'dup') {
+      store.setActivePage(idx);
+      store.duplicateActivePage();
+    }
+    if (act === 'del') store.deletePage(idx);
+    return;
+  }
+
+  const card = e.target.closest('.page-card');
+  if (card) {
+    store.setActivePage(Number(card.dataset.idx));
+  }
+});
+
+// Add Page Dropdown
+function buildAddPageDropdown() {
+  addPageDropdownEl.innerHTML = PAGE_TYPES.map(t => `
+    <button class="add-page-option" data-new-type="${t.id}">
+      <span>${t.name}</span>
+    </button>
+  `).join('');
+}
+buildAddPageDropdown();
+
+document.getElementById('btn-add-page-menu').addEventListener('click', (e) => {
+  e.stopPropagation();
+  addPageDropdownEl.classList.toggle('hidden');
+});
+
+addPageDropdownEl.addEventListener('click', (e) => {
+  const opt = e.target.closest('[data-new-type]');
+  if (!opt) return;
+  const type = opt.dataset.newType;
+  const defaults = {
+    type,
+    title: type === 'toc' ? 'Fehrist • Contents' : type === 'cover' ? store.state.book.title : 'Untitled',
+    showPageNumber: type !== 'cover' && type !== 'title',
+    showHeader: type !== 'cover' && type !== 'title',
+    verticalAlign: type === 'toc' || type === 'nazm' ? 'top' : 'center',
+    textAlign: type === 'toc' ? 'left' : 'center'
+  };
+  store.addPage(defaults);
+  addPageDropdownEl.classList.add('hidden');
+});
+
+document.addEventListener('click', () => {
+  addPageDropdownEl.classList.add('hidden');
+});
+
+// =========================================================
+// CENTER CANVAS: SINGLE / SPREAD / GRID + DRAG/RESIZE
+// =========================================================
+function applyAutoPoemWidth(containerEl) {
+  if (!containerEl) return;
+  containerEl.querySelectorAll('.piece-body').forEach(bodyEl => {
+    const lines = bodyEl.querySelectorAll('.sher-line');
+    if (lines.length === 0) return;
+
+    const isAuto = bodyEl.dataset.autoWidth === 'true' || bodyEl.style.width === 'auto';
+    const stackEl = bodyEl.closest('.page-inner-stack');
+    const maxAvail = stackEl ? stackEl.clientWidth : bodyEl.parentElement.clientWidth;
+
+    const cs = getComputedStyle(bodyEl);
+    const probe = document.createElement('span');
+    probe.style.position = 'fixed';
+    probe.style.left = '-9999px';
+    probe.style.top = '0';
+    probe.style.visibility = 'hidden';
+    probe.style.whiteSpace = 'nowrap';
+    probe.style.display = 'inline-block';
+    probe.style.width = 'auto';
+    probe.style.fontFamily = cs.fontFamily;
+    probe.style.fontSize = cs.fontSize;
+    probe.style.fontWeight = cs.fontWeight;
+    probe.style.fontStyle = cs.fontStyle;
+    probe.style.letterSpacing = cs.letterSpacing;
+    probe.style.wordSpacing = cs.wordSpacing;
+    document.body.appendChild(probe);
+
+    let maxLineW = 0;
+    let longestLine = null;
+    lines.forEach(line => {
+      line.classList.remove('is-longest-line');
+      probe.textContent = line.textContent.trim();
+      const w = probe.getBoundingClientRect().width;
+      if (w > maxLineW) {
+        maxLineW = w;
+        longestLine = line;
+      }
+    });
+    probe.remove();
+
+    if (longestLine) longestLine.classList.add('is-longest-line');
+
+    if (isAuto && maxLineW > 0 && maxAvail > 0) {
+      const padL = parseFloat(cs.paddingLeft) || 0;
+      const padR = parseFloat(cs.paddingRight) || 0;
+      const targetW = Math.min(maxAvail, Math.ceil(maxLineW + padL + padR + 2));
+      bodyEl.style.display = 'block';
+      bodyEl.style.width = `${targetW}px`;
+    }
+  });
+}
+
+function renderCanvas() {
+  const state = store.state;
+  const trim = store.getTrimSize();
+  const opts = { trimSize: trim, interactive: true, selectedLayerId: state.selectedLayerId };
+
+  canvasViewportEl.className = 'canvas-viewport';
+  canvasViewportEl.style.transform = `scale(${state.zoom})`;
+
+  if (state.viewMode === 'single') {
+    const page = store.getActivePage();
+    if (!page) return;
+    canvasViewportEl.innerHTML = `
+      <div class="page-wrapper-shadow" data-page-idx="${state.activePageIndex}">
+        ${renderPageHTML(page, state.activePageIndex, state, opts)}
+      </div>
+    `;
+  } else if (state.viewMode === 'spread') {
+    canvasViewportEl.classList.add('spread-mode');
+    // Pair pages as book spread: page 0 alone (cover/right), or (1,2), (3,4)...
+    const idx = state.activePageIndex;
+    let indices = [];
+    if (idx === 0) {
+      indices = [0];
+    } else {
+      const leftIdx = idx % 2 === 1 ? idx : idx - 1;
+      indices = [leftIdx];
+      if (leftIdx + 1 < state.pages.length) indices.push(leftIdx + 1);
+    }
+    canvasViewportEl.innerHTML = indices.map(i => `
+      <div class="page-wrapper-shadow clickable ${i === idx ? 'active-outline' : ''}" data-page-idx="${i}">
+        ${renderPageHTML(state.pages[i], i, state, { ...opts, interactive: i === idx })}
+      </div>
+    `).join('');
+  } else {
+    canvasViewportEl.classList.add('grid-mode');
+    canvasViewportEl.innerHTML = state.pages.map((p, i) => `
+      <div class="page-wrapper-shadow clickable ${i === state.activePageIndex ? 'active-outline' : ''}" data-page-idx="${i}">
+        ${renderPageHTML(p, i, state, { ...opts, interactive: false })}
+      </div>
+    `).join('');
+  }
+  applyAutoPoemWidth(canvasViewportEl);
+}
+
+// Click page in spread/grid to select; drag/resize layers on active page
+let dragState = null;
+
+canvasViewportEl.addEventListener('mousedown', (e) => {
+  const poemResize = e.target.closest('[data-poem-resize]');
+  if (poemResize) {
+    e.preventDefault();
+    e.stopPropagation();
+    const stackEl = poemResize.closest('.page-inner-stack');
+    const bodyEl = poemResize.closest('.piece-body');
+    const page = store.getActivePage();
+    if (!stackEl || !bodyEl || !page) return;
+    const stackWidth = stackEl.getBoundingClientRect().width;
+    const currPct = page.poemWidthPct === 'auto'
+      ? Math.round((bodyEl.getBoundingClientRect().width / stackWidth) * 100)
+      : (Number(page.poemWidthPct) || 72);
+    dragState = {
+      mode: 'poem-resize',
+      side: poemResize.dataset.poemResize,
+      startX: e.clientX,
+      stackWidth,
+      origPct: currPct
+    };
+    return;
+  }
+
+  const resizeHandle = e.target.closest('[data-resize="true"]');
+  const layerEl = e.target.closest('.page-layer');
+
+  if (resizeHandle && layerEl) {
+    e.preventDefault();
+    e.stopPropagation();
+    const pageEl = layerEl.closest('.book-page');
+    const rect = pageEl.getBoundingClientRect();
+    const layerId = layerEl.dataset.layerId;
+    const layer = store.getActivePage()?.layers?.find(l => l.id === layerId);
+    if (!layer) return;
+    dragState = {
+      mode: 'resize',
+      layerId,
+      startX: e.clientX,
+      pageWidth: rect.width,
+      origWidthPct: layer.widthPct || 30
+    };
+    return;
+  }
+
+  if (layerEl) {
+    e.preventDefault();
+    e.stopPropagation();
+    const pageEl = layerEl.closest('.book-page');
+    const rect = pageEl.getBoundingClientRect();
+    const layerId = layerEl.dataset.layerId;
+    store.state.selectedLayerId = layerId;
+    const layer = store.getActivePage()?.layers?.find(l => l.id === layerId);
+    if (!layer) return;
+    dragState = {
+      mode: 'move',
+      layerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      pageWidth: rect.width,
+      pageHeight: rect.height,
+      origX: layer.x,
+      origY: layer.y
+    };
+    renderCanvas();
+    renderInspector();
+    return;
+  }
+
+  const moveBlock = e.target.closest('[data-move-block]');
+  if (moveBlock) {
+    e.preventDefault();
+    e.stopPropagation();
+    const pageEl = moveBlock.closest('.book-page');
+    const rect = pageEl.getBoundingClientRect();
+    const blockRect = moveBlock.getBoundingClientRect();
+    const trim = store.getTrimSize();
+    const blockType = moveBlock.dataset.moveBlock; // 'title' | 'body'
+    const page = store.getActivePage();
+    if (!page) return;
+    const pxPerMmY = rect.height / trim.heightMm;
+    const origX = blockType === 'title' ? (page.titleOffsetX || 0) : (page.bodyOffsetX || 0);
+    const origY = blockType === 'title' ? (page.titleOffsetY || 0) : (page.bodyOffsetY || 0);
+    const pageCenterY = rect.top + rect.height / 2;
+    const blockCenterY = blockRect.top + blockRect.height / 2;
+    const centerY = +(origY + (pageCenterY - blockCenterY) / pxPerMmY).toFixed(1);
+    dragState = {
+      mode: 'move-block',
+      blockType,
+      startX: e.clientX,
+      startY: e.clientY,
+      pxPerMmX: rect.width / trim.widthMm,
+      pxPerMmY,
+      origX,
+      origY,
+      centerY
+    };
+    return;
+  }
+
+  const wrapper = e.target.closest('.page-wrapper-shadow');
+  if (wrapper && wrapper.dataset.pageIdx !== undefined) {
+    const idx = Number(wrapper.dataset.pageIdx);
+    if (idx !== store.state.activePageIndex) {
+      store.setActivePage(idx);
+      return;
+    }
+  }
+
+  if (store.state.selectedLayerId) {
+    store.state.selectedLayerId = null;
+    renderCanvas();
+    renderInspector();
+  }
+});
+
+window.addEventListener('mousemove', (e) => {
+  if (!dragState) return;
+  const page = store.getActivePage();
+  if (!page) return;
+
+  if (dragState.mode === 'poem-resize') {
+    const dx = e.clientX - dragState.startX;
+    const deltaPct = (dx / dragState.stackWidth) * 100 * (dragState.side === 'left' ? -2 : 2);
+    page.poemWidthPct = Math.max(25, Math.min(100, Math.round(dragState.origPct + deltaPct)));
+    renderCanvas();
+    return;
+  }
+
+  if (dragState.mode === 'move-block') {
+    const dxMm = +((e.clientX - dragState.startX) / dragState.pxPerMmX).toFixed(1);
+    const dyMm = +((e.clientY - dragState.startY) / dragState.pxPerMmY).toFixed(1);
+    let nx = +(dragState.origX + dxMm).toFixed(1);
+    let ny = +(dragState.origY + dyMm).toFixed(1);
+    const snapX = Math.abs(nx) <= 4;
+    const snapY = Math.abs(ny - dragState.centerY) <= 4;
+    if (snapX) nx = 0;
+    if (snapY) ny = dragState.centerY;
+
+    if (dragState.blockType === 'title') {
+      page.titleOffsetX = nx;
+      page.titleOffsetY = ny;
+    } else {
+      page.bodyOffsetX = nx;
+      page.bodyOffsetY = ny;
+    }
+    renderCanvas();
+    const activeWrap = canvasViewportEl.querySelector(`[data-page-idx="${store.state.activePageIndex}"]`);
+    activeWrap?.querySelector('.center-guide-v')?.classList.toggle('snapped', snapX);
+    activeWrap?.querySelector('.center-guide-h')?.classList.toggle('snapped', snapY);
+    return;
+  }
+
+  const layer = page.layers?.find(l => l.id === dragState.layerId);
+  if (!layer) return;
+
+  if (dragState.mode === 'move') {
+    const dxPct = ((e.clientX - dragState.startX) / dragState.pageWidth) * 100;
+    const dyPct = ((e.clientY - dragState.startY) / dragState.pageHeight) * 100;
+    let nx = Math.max(0, Math.min(100, +(dragState.origX + dxPct).toFixed(1)));
+    let ny = Math.max(0, Math.min(100, +(dragState.origY + dyPct).toFixed(1)));
+    const snapX = Math.abs(nx - 50) <= 4;
+    const snapY = Math.abs(ny - 50) <= 4;
+    if (snapX) nx = 50;
+    if (snapY) ny = 50;
+    layer.x = nx;
+    layer.y = ny;
+    renderCanvas();
+    const activeWrap = canvasViewportEl.querySelector(`[data-page-idx="${store.state.activePageIndex}"]`);
+    activeWrap?.querySelector('.center-guide-v')?.classList.toggle('snapped', snapX);
+    activeWrap?.querySelector('.center-guide-h')?.classList.toggle('snapped', snapY);
+    return;
+  } else if (dragState.mode === 'resize') {
+    const dxPct = ((e.clientX - dragState.startX) / dragState.pageWidth) * 100;
+    layer.widthPct = Math.max(5, Math.min(100, +(dragState.origWidthPct + dxPct * 1.5).toFixed(1)));
+  }
+  renderCanvas();
+});
+
+window.addEventListener('mouseup', () => {
+  if (dragState) {
+    dragState = null;
+    store.notify();
+  }
+});
+
+// =========================================================
+// RIGHT INSPECTOR (4 TABS)
+// =========================================================
+document.querySelectorAll('.tab-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    activeTab = btn.dataset.tab;
+    renderInspector();
+  });
+});
+
+function renderInspector() {
+  const state = store.state;
+  const page = store.getActivePage();
+  const book = state.book;
+  const theme = store.getTheme();
+  if (!page) return;
+
+  if (activeTab === 'content') {
+    inspectorBodyEl.innerHTML = `
+      <div class="section-card">
+        <div class="section-title">Page Content</div>
+        <div class="form-grid">
+          <div class="form-group">
+            <label>Page Type</label>
+            <select data-page-bind="type">
+              ${PAGE_TYPES.map(t => `<option value="${t.id}" ${page.type === t.id ? 'selected' : ''}>${t.icon} ${t.name}</option>`).join('')}
+            </select>
+          </div>
+          <div class="form-group">
+            <label>Script Direction</label>
+            <select data-page-bind="dir">
+              <option value="ltr" ${page.dir === 'ltr' ? 'selected' : ''}>LTR (English / Hindi)</option>
+              <option value="rtl" ${page.dir === 'rtl' ? 'selected' : ''}>RTL (Urdu / Arabic)</option>
+            </select>
+          </div>
+        </div>
+        <div class="form-group">
+          <label>Title / Heading</label>
+          <input type="text" data-page-bind="title" value="${escAttr(page.title)}" placeholder="Shayari or Nazm title" />
+        </div>
+        <div class="form-group">
+          <label>Subtitle / Section Tag</label>
+          <input type="text" data-page-bind="subtitle" value="${escAttr(page.subtitle)}" placeholder="e.g., Sher • I or Ghazal" />
+        </div>
+        ${page.type === 'toc' ? `
+          <div class="section-card" style="padding:10px 0 0;border-bottom:none;">
+            <div class="section-title">Fehrist / Table of Contents Style</div>
+            <div class="form-grid">
+              <div class="form-group">
+                <label>Leader Line</label>
+                <select data-page-bind="tocLeader">
+                  <option value="dotted" ${(page.tocLeader || 'dotted') === 'dotted' ? 'selected' : ''}>Dotted (.......)</option>
+                  <option value="dashed" ${page.tocLeader === 'dashed' ? 'selected' : ''}>Dashed (- - - -)</option>
+                  <option value="solid" ${page.tocLeader === 'solid' ? 'selected' : ''}>Solid Line (____)</option>
+                  <option value="none" ${page.tocLeader === 'none' ? 'selected' : ''}>None (Blank)</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label>Row Gap (pt)</label>
+                <div class="stepper">
+                  <button type="button" data-step-prop="tocRowGapPt" data-step="-1" data-min="2" data-max="24" data-curr="${page.tocRowGapPt ?? 7}">−</button>
+                  <input type="number" min="2" max="24" step="1" data-page-num="tocRowGapPt" value="${page.tocRowGapPt ?? 7}" />
+                  <button type="button" data-step-prop="tocRowGapPt" data-step="1" data-min="2" data-max="24" data-curr="${page.tocRowGapPt ?? 7}">+</button>
+                </div>
+              </div>
+            </div>
+            <div class="form-group">
+              <label>Entry Font Size (pt)</label>
+              <div class="stepper">
+                <button type="button" data-step-prop="tocFontSizePt" data-step="-0.5" data-min="7" data-max="18" data-curr="${page.tocFontSizePt ?? 10.5}">−</button>
+                <input type="number" min="7" max="18" step="0.5" data-page-num="tocFontSizePt" value="${page.tocFontSizePt ?? 10.5}" />
+                <button type="button" data-step-prop="tocFontSizePt" data-step="0.5" data-min="7" data-max="18" data-curr="${page.tocFontSizePt ?? 10.5}">+</button>
+              </div>
+            </div>
+            <label class="checkbox-row">
+              <input type="checkbox" data-page-check="tocShowPoet" ${page.tocShowPoet !== false ? 'checked' : ''} />
+              Show Poet / Takhallus next to titles
+            </label>
+            <label class="checkbox-row">
+              <input type="checkbox" data-page-check="tocShowNumbers" ${page.tocShowNumbers !== false ? 'checked' : ''} />
+              Show Page Numbers
+            </label>
+            <div class="form-group">
+              <label>Include in Fehrist</label>
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:4px;">
+                ${[
+                  ['shayari', 'Shayari'],
+                  ['nazm', 'Nazm'],
+                  ['ghazal', 'Ghazal'],
+                  ['dedication', 'Dedication'],
+                  ['quote', 'Quote / Art']
+                ].map(([tid, tlabel]) => {
+                  const inc = Array.isArray(page.tocIncludeTypes) ? page.tocIncludeTypes : ['shayari', 'nazm', 'ghazal', 'dedication', 'quote'];
+                  return `<label class="checkbox-row" style="font-size:11.5px;">
+                    <input type="checkbox" data-toc-include="${tid}" ${inc.includes(tid) ? 'checked' : ''} />
+                    ${tlabel}
+                  </label>`;
+                }).join('')}
+              </div>
+            </div>
+            <label class="checkbox-row">
+              <input type="checkbox" data-page-check="tocCustomMode" ${page.tocCustomMode ? 'checked' : ''} />
+              Use Custom Manual Fehrist Entries
+            </label>
+            ${page.tocCustomMode ? `
+              <div class="form-group">
+                <label>Custom Entries (Title | Page# per line)</label>
+                <textarea rows="5" data-page-bind="body" placeholder="Khamoshi | 4&#10;Chaand aur Shaam | 5">${escAttr(page.body)}</textarea>
+              </div>
+            ` : ''}
+          </div>
+        ` : `
+          <div class="form-group">
+            <label>Shayari / Nazm / Body Text</label>
+            <textarea rows="8" data-page-bind="body" placeholder="Write your verse here... Blank line creates a new stanza.">${escAttr(page.body)}</textarea>
+          </div>
+        `}
+        <div class="form-group">
+          <label>Poet / Takhallus / Attribution</label>
+          <input type="text" data-page-bind="poet" value="${escAttr(page.poet)}" placeholder="e.g., — Mirza Ghalib" />
+        </div>
+        <div class="form-group">
+          <label>Translation / Meaning / Footnote</label>
+          <textarea rows="3" data-page-bind="translation" placeholder="Optional translation or word meanings...">${escAttr(page.translation)}</textarea>
+        </div>
+      </div>
+
+      <div class="section-card">
+        <div class="section-title">Add to Page</div>
+        <div class="form-grid">
+          <button class="btn btn-secondary" id="btn-add-text-layer">+ Floating Text</button>
+          <button class="btn btn-secondary" id="btn-jump-vectors">+ Vector Art / PNG</button>
+        </div>
+      </div>
+    `;
+  } else if (activeTab === 'typography') {
+    const titleSize = page.titleSizePt ?? (page.type === 'cover' ? 28 : book.typography.titleSizePt);
+    const bodySize = page.bodySizePt ?? book.typography.bodySizePt;
+    const lineHeight = page.lineHeight ?? book.typography.lineHeight;
+    const letterSpacing = page.letterSpacing ?? book.typography.letterSpacing;
+    const wordSpacing = page.wordSpacing ?? 0;
+    const stanzaGap = page.stanzaGapPt ?? 12;
+    const poemWidth = page.poemWidthPct ?? 72;
+
+    inspectorBodyEl.innerHTML = `
+      <div class="section-card">
+        <div class="section-title">Font &amp; Size</div>
+        <div class="form-group">
+          <label>Title Font</label>
+          <select data-page-bind="titleFont">
+            <option value="">Theme Default</option>
+            ${FONTS.map(f => `<option value="${f.id}" ${page.titleFont === f.id ? 'selected' : ''}>${f.name}</option>`).join('')}
+          </select>
+        </div>
+        <div class="form-group">
+          <label>Title Size (pt)</label>
+          <div class="stepper">
+            <button type="button" data-step-prop="titleSizePt" data-step="-1" data-min="10" data-max="60" data-curr="${titleSize}">−</button>
+            <input type="number" min="10" max="60" step="1" data-page-num="titleSizePt" value="${titleSize}" />
+            <button type="button" data-step-prop="titleSizePt" data-step="1" data-min="10" data-max="60" data-curr="${titleSize}">+</button>
+          </div>
+        </div>
+        <div class="form-group">
+          <label>Body / Shayari Font</label>
+          <select data-page-bind="bodyFont">
+            <option value="">Theme Default</option>
+            ${FONTS.map(f => `<option value="${f.id}" ${page.bodyFont === f.id ? 'selected' : ''}>${f.name}</option>`).join('')}
+          </select>
+        </div>
+        <div class="form-group">
+          <label>Body Size (pt)</label>
+          <div class="stepper">
+            <button type="button" data-step-prop="bodySizePt" data-step="-0.5" data-min="7" data-max="32" data-curr="${bodySize}">−</button>
+            <input type="number" min="7" max="32" step="0.5" data-page-num="bodySizePt" value="${bodySize}" />
+            <button type="button" data-step-prop="bodySizePt" data-step="0.5" data-min="7" data-max="32" data-curr="${bodySize}">+</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="section-card">
+        <div class="section-title">Paragraph &amp; Alignment</div>
+        <div class="form-group">
+          <label>Horizontal Alignment</label>
+          <div class="btn-group-row">
+            ${['left', 'center', 'right', 'justify'].map(a => `
+              <button type="button" class="pill-btn ${(page.textAlign || 'center') === a ? 'active' : ''}" data-set-prop="textAlign" data-val="${a}">${a[0].toUpperCase() + a.slice(1)}</button>
+            `).join('')}
+          </div>
+        </div>
+        <div class="form-group">
+          <label>Vertical Position</label>
+          <div class="btn-group-row btn-group-row-3">
+            ${['top', 'center', 'bottom'].map(v => `
+              <button type="button" class="pill-btn ${(page.verticalAlign || 'center') === v ? 'active' : ''}" data-set-prop="verticalAlign" data-val="${v}">${v[0].toUpperCase() + v.slice(1)}</button>
+            `).join('')}
+          </div>
+        </div>
+        <div class="form-grid">
+          <div class="form-group">
+            <label>Line Spacing</label>
+            <select data-page-num-select="lineHeight">
+              ${[1.0, 1.15, 1.35, 1.5, 1.75, 2.0, 2.25, 2.5].map(lh => `
+                <option value="${lh}" ${Number(lineHeight) === lh ? 'selected' : ''}>${lh}</option>
+              `).join('')}
+            </select>
+          </div>
+          <div class="form-group">
+            <label>Stanza Gap (pt)</label>
+            <div class="stepper">
+              <button type="button" data-step-prop="stanzaGapPt" data-step="-2" data-min="0" data-max="40" data-curr="${stanzaGap}">−</button>
+              <input type="number" min="0" max="40" step="1" data-page-num="stanzaGapPt" value="${stanzaGap}" />
+              <button type="button" data-step-prop="stanzaGapPt" data-step="2" data-min="0" data-max="40" data-curr="${stanzaGap}">+</button>
+            </div>
+          </div>
+        </div>
+        <div class="form-grid">
+          <div class="form-group">
+            <label>Letter Spacing (px)</label>
+            <div class="stepper">
+              <button type="button" data-step-prop="letterSpacing" data-step="-0.5" data-min="-2" data-max="8" data-curr="${letterSpacing}">−</button>
+              <input type="number" min="-2" max="8" step="0.5" data-page-num="letterSpacing" value="${letterSpacing}" />
+              <button type="button" data-step-prop="letterSpacing" data-step="0.5" data-min="-2" data-max="8" data-curr="${letterSpacing}">+</button>
+            </div>
+          </div>
+          <div class="form-group">
+            <label>Word Spacing (px)</label>
+            <div class="stepper">
+              <button type="button" data-step-prop="wordSpacing" data-step="-1" data-min="-6" data-max="20" data-curr="${wordSpacing}">−</button>
+              <input type="number" min="-6" max="20" step="0.5" data-page-num="wordSpacing" value="${wordSpacing}" />
+              <button type="button" data-step-prop="wordSpacing" data-step="1" data-min="-6" data-max="20" data-curr="${wordSpacing}">+</button>
+            </div>
+          </div>
+        </div>
+        <button type="button" class="btn btn-ghost btn-xs" id="btn-reset-spacing">Reset Letter &amp; Word Spacing (0)</button>
+      </div>
+
+      <div class="section-card">
+        <div class="section-title">Poem Block Width &amp; Indents (MS Word Style)</div>
+        <div class="form-group">
+          <label>Block Width (use Auto to avoid big word gaps)</label>
+          <div class="btn-group-row btn-group-row-6" style="margin-bottom:6px;">
+            <button type="button" class="pill-btn ${poemWidth === 'auto' ? 'active' : ''}" data-set-prop="poemWidthPct" data-val="auto">Auto</button>
+            ${[50, 65, 75, 85, 100].map(w => `
+              <button type="button" class="pill-btn ${Number(poemWidth) === w ? 'active' : ''}" data-set-num-prop="poemWidthPct" data-val="${w}">${w}%</button>
+            `).join('')}
+          </div>
+          <div class="stepper">
+            <button type="button" data-step-prop="poemWidthPct" data-step="-5" data-min="25" data-max="100" data-curr="${poemWidth === 'auto' ? 70 : poemWidth}">−</button>
+            <input type="number" min="25" max="100" step="1" data-page-num="poemWidthPct" value="${poemWidth === 'auto' ? 70 : poemWidth}" />
+            <button type="button" data-step-prop="poemWidthPct" data-step="5" data-min="25" data-max="100" data-curr="${poemWidth === 'auto' ? 70 : poemWidth}">+</button>
+          </div>
+        </div>
+        <div class="form-grid">
+          <div class="form-group">
+            <label>Left Indent (mm)</label>
+            <div class="stepper">
+              <button type="button" data-step-prop="bodyIndentLeft" data-step="-2" data-min="0" data-max="60" data-curr="${page.bodyIndentLeft || 0}">−</button>
+              <input type="number" min="0" max="60" step="1" data-page-num="bodyIndentLeft" value="${page.bodyIndentLeft || 0}" />
+              <button type="button" data-step-prop="bodyIndentLeft" data-step="2" data-min="0" data-max="60" data-curr="${page.bodyIndentLeft || 0}">+</button>
+            </div>
+          </div>
+          <div class="form-group">
+            <label>Right Indent (mm)</label>
+            <div class="stepper">
+              <button type="button" data-step-prop="bodyIndentRight" data-step="-2" data-min="0" data-max="60" data-curr="${page.bodyIndentRight || 0}">−</button>
+              <input type="number" min="0" max="60" step="1" data-page-num="bodyIndentRight" value="${page.bodyIndentRight || 0}" />
+              <button type="button" data-step-prop="bodyIndentRight" data-step="2" data-min="0" data-max="60" data-curr="${page.bodyIndentRight || 0}">+</button>
+            </div>
+          </div>
+        </div>
+        <div class="form-group">
+          <label>Block Position on Page</label>
+          <div class="btn-group-row btn-group-row-3">
+            ${['left', 'center', 'right'].map(pos => `
+              <button type="button" class="pill-btn ${(page.poemAlign || 'center') === pos ? 'active' : ''}" data-set-prop="poemAlign" data-val="${pos}">${pos[0].toUpperCase() + pos.slice(1)}</button>
+            `).join('')}
+          </div>
+        </div>
+        <button type="button" class="btn ${page.equalWidthShers ? 'btn-primary' : 'btn-secondary'}" id="btn-toggle-equal-shers" style="justify-content:center;">
+          Match Longest Line (Justify): ${page.equalWidthShers ? 'ON' : 'OFF'}
+        </button>
+      </div>
+
+      <div class="section-card">
+        <div class="section-title">Move Title &amp; Content (mm)</div>
+        <div class="form-grid">
+          <div class="form-group">
+            <label>Title X (mm)</label>
+            <input type="number" step="1" data-page-num="titleOffsetX" value="${page.titleOffsetX || 0}" />
+          </div>
+          <div class="form-group">
+            <label>Title Y (mm)</label>
+            <input type="number" step="1" data-page-num="titleOffsetY" value="${page.titleOffsetY || 0}" />
+          </div>
+        </div>
+        <div class="form-grid">
+          <div class="form-group">
+            <label>Content X (mm)</label>
+            <input type="number" step="1" data-page-num="bodyOffsetX" value="${page.bodyOffsetX || 0}" />
+          </div>
+          <div class="form-group">
+            <label>Content Y (mm)</label>
+            <input type="number" step="1" data-page-num="bodyOffsetY" value="${page.bodyOffsetY || 0}" />
+          </div>
+        </div>
+        <button class="btn btn-ghost btn-xs" id="btn-reset-positions">Reset Positions</button>
+        <button class="btn btn-secondary" id="btn-apply-typo-all">Apply Typography &amp; Layout to All Pages</button>
+      </div>
+    `;
+  } else if (activeTab === 'vectors') {
+    const selectedLayer = (page.layers || []).find(l => l.id === state.selectedLayerId);
+
+    inspectorBodyEl.innerHTML = `
+      <div class="section-card">
+        <div class="section-title">Add Vector Art Anywhere on Page</div>
+        <div style="font-size:11px;color:var(--ui-muted);">Click any design or art to place it anywhere on the page.</div>
+        <div class="vector-grid">
+          ${VECTOR_ARTS.map(v => `
+            <button class="vector-option" data-place-vector="${v.id}">
+              ${v.svg}
+              <span>${v.name}</span>
+            </button>
+          `).join('')}
+        </div>
+      </div>
+
+      <div class="section-card">
+        <div class="section-title">Upload Custom PNG / Image</div>
+        <label class="btn btn-secondary" style="justify-content:center;">
+          Upload PNG / SVG / JPG
+          <input id="input-upload-png" type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" hidden />
+        </label>
+        ${state.assets.length > 0 ? `
+          <div class="form-group">
+            <label>Uploaded Assets (click to place on page)</label>
+            <div class="asset-grid">
+              ${state.assets.map(a => `
+                <div class="asset-thumb" data-place-asset="${a.id}" title="Click to add to current page">
+                  <img src="${a.dataUrl}" alt="${escAttr(a.name)}" />
+                  <span>${escAttr(a.name)}</span>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+        ` : '<span style="font-size:11.5px;color:var(--ui-muted);">Upload any transparent PNG motif, seal, flower, or illustration to place &amp; resize anywhere on the page.</span>'}
+      </div>
+
+      ${selectedLayer ? `
+        <div class="section-card" style="border-color:#3b82f6;">
+          <div class="section-title" style="color:#60a5fa;">Selected Layer Controls</div>
+          ${selectedLayer.kind === 'text' ? `
+            <div class="form-group">
+              <label>Text Content</label>
+              <textarea rows="2" data-layer-bind="text">${escAttr(selectedLayer.text || '')}</textarea>
+            </div>
+            <div class="form-group">
+              <label>Font Size (${selectedLayer.fontSizePt || 11}pt)</label>
+              <input type="range" min="7" max="32" step="1" data-layer-num="fontSizePt" value="${selectedLayer.fontSizePt || 11}" />
+            </div>
+          ` : `
+            <div class="form-group">
+              <label>Size / Width (${selectedLayer.widthPct || 30}%)</label>
+              <input type="range" min="5" max="100" step="1" data-layer-num="widthPct" value="${selectedLayer.widthPct || 30}" />
+            </div>
+          `}
+          <div class="form-grid">
+            <div class="form-group">
+              <label>Opacity (${Math.round((selectedLayer.opacity ?? 1) * 100)}%)</label>
+              <input type="range" min="0.05" max="1" step="0.05" data-layer-num="opacity" value="${selectedLayer.opacity ?? 1}" />
+            </div>
+            <div class="form-group">
+              <label>Rotation (${selectedLayer.rotation || 0}°)</label>
+              <input type="range" min="-180" max="180" step="5" data-layer-num="rotation" value="${selectedLayer.rotation || 0}" />
+            </div>
+          </div>
+          <div class="form-grid">
+            <div class="form-group">
+              <label>X Pos (${selectedLayer.x}%)</label>
+              <input type="number" min="0" max="100" data-layer-num="x" value="${selectedLayer.x}" />
+            </div>
+            <div class="form-group">
+              <label>Y Pos (${selectedLayer.y}%)</label>
+              <input type="number" min="0" max="100" data-layer-num="y" value="${selectedLayer.y}" />
+            </div>
+          </div>
+          <div class="form-grid">
+            <button class="btn btn-secondary btn-xs" id="btn-center-layer">Center on Page</button>
+            <button class="btn btn-danger btn-xs" id="btn-delete-layer">Remove Layer</button>
+          </div>
+        </div>
+      ` : ''}
+
+      <div class="section-card">
+        <div class="section-title">Below-Title Separator (Between Title &amp; Content)</div>
+        <div class="vector-grid">
+          ${LINE_DIVIDERS.map(v => `
+            <button class="vector-option ${page.titleDivider === v.id ? 'active' : ''}" data-set-title-divider="${v.id}">
+              ${v.svg || '<span style="font-size:11px;opacity:0.5;">—</span>'}
+              <span>${v.name}</span>
+            </button>
+          `).join('')}
+        </div>
+      </div>
+
+      <div class="section-card">
+        <div class="section-title">Top Ornament, Border &amp; Watermark</div>
+        <div class="form-group">
+          <label>Top Ornament (Above Title)</label>
+          <select data-page-bind="topDivider">
+            ${LINE_DIVIDERS.map(v => `<option value="${v.id}" ${page.topDivider === v.id ? 'selected' : ''}>${v.name}</option>`).join('')}
+          </select>
+        </div>
+        <div class="form-group">
+          <label>Page Border Frame</label>
+          <select data-page-bind="border">
+            ${PAGE_BORDERS.map(b => `<option value="${b.id}" ${page.border === b.id ? 'selected' : ''}>${b.name}</option>`).join('')}
+          </select>
+        </div>
+        <div class="form-grid">
+          <div class="form-group">
+            <label>Watermark Vector</label>
+            <select data-page-bind="watermark">
+              ${WATERMARK_VECTORS.map(w => `<option value="${w.id}" ${page.watermark === w.id ? 'selected' : ''}>${w.name}</option>`).join('')}
+            </select>
+          </div>
+          <div class="form-group">
+            <label>Watermark Opacity</label>
+            <input type="range" min="0.02" max="0.35" step="0.01" data-page-num="watermarkOpacity" value="${page.watermarkOpacity ?? 0.08}" />
+          </div>
+        </div>
+        <div class="form-grid">
+          <select id="select-floating-vec">
+            ${VECTOR_ARTS.map(v => `<option value="${v.id}">${v.name}</option>`).join('')}
+          </select>
+          <button class="btn btn-secondary btn-xs" id="btn-add-floating-vec">+ Add Vector Art</button>
+        </div>
+      </div>
+    `;
+  } else if (activeTab === 'page') {
+    inspectorBodyEl.innerHTML = `
+      <div class="section-card">
+        <div class="section-title">Page Colors &amp; Paper</div>
+        <div class="form-grid" style="grid-template-columns:repeat(3,1fr);">
+          <div class="form-group">
+            <label>Paper Bg</label>
+            <input type="color" data-page-bind="customBg" value="${page.customBg || theme.bg}" />
+          </div>
+          <div class="form-group">
+            <label>Ink Text</label>
+            <input type="color" data-page-bind="customText" value="${page.customText || theme.text}" />
+          </div>
+          <div class="form-group">
+            <label>Accent</label>
+            <input type="color" data-page-bind="customAccent" value="${page.customAccent || theme.accent}" />
+          </div>
+        </div>
+        <div class="form-grid">
+          <div class="form-group">
+            <label>Paper Texture</label>
+            <select data-page-bind="paperTexture">
+              <option value="">Theme Default</option>
+              <option value="none" ${page.paperTexture === 'none' ? 'selected' : ''}>Clean Smooth</option>
+              <option value="grain" ${page.paperTexture === 'grain' ? 'selected' : ''}>Fine Paper Grain</option>
+              <option value="vignette" ${page.paperTexture === 'vignette' ? 'selected' : ''}>Aged Vignette</option>
+            </select>
+          </div>
+          <div class="form-group" style="justify-content:flex-end;">
+            <button class="btn btn-ghost btn-xs" id="btn-reset-page-colors">Reset to Theme</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="section-card">
+        <div class="section-title">Header &amp; Page Numbers</div>
+        <label class="checkbox-row">
+          <input type="checkbox" data-page-check="showPageNumber" ${page.showPageNumber !== false ? 'checked' : ''} />
+          Show Page Number on this page
+        </label>
+        <label class="checkbox-row">
+          <input type="checkbox" data-page-check="showHeader" ${page.showHeader ? 'checked' : ''} />
+          Show Running Header
+        </label>
+        <div class="form-group">
+          <label>Custom Header Text (optional)</label>
+          <input type="text" data-page-bind="headerText" value="${escAttr(page.headerText)}" placeholder="${escAttr(book.title)}" />
+        </div>
+        <div class="form-grid">
+          <div class="form-group">
+            <label>Number Format</label>
+            <select data-book-num-fmt>
+              <option value="numeric" ${book.pageNumbering.format === 'numeric' ? 'selected' : ''}>1, 2, 3</option>
+              <option value="padded" ${book.pageNumbering.format === 'padded' ? 'selected' : ''}>01, 02, 03</option>
+              <option value="dashed" ${book.pageNumbering.format === 'dashed' ? 'selected' : ''}>— 1 —</option>
+              <option value="roman" ${book.pageNumbering.format === 'roman' ? 'selected' : ''}>i, ii, iii</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label>Number Position</label>
+            <select data-book-num-pos>
+              <option value="bottom-center" ${book.pageNumbering.position === 'bottom-center' ? 'selected' : ''}>Bottom Center</option>
+              <option value="bottom-outer" ${book.pageNumbering.position === 'bottom-outer' ? 'selected' : ''}>Bottom Outer</option>
+              <option value="top-outer" ${book.pageNumbering.position === 'top-outer' ? 'selected' : ''}>Top Outer</option>
+            </select>
+          </div>
+        </div>
+      </div>
+
+      <div class="section-card">
+        <div class="section-title">Book Print Margins (mm)</div>
+        <div class="form-grid-4">
+          <div class="form-group">
+            <label>Top</label>
+            <input type="number" min="4" max="50" data-margin="top" value="${book.margins.top}" />
+          </div>
+          <div class="form-group">
+            <label>Bottom</label>
+            <input type="number" min="4" max="50" data-margin="bottom" value="${book.margins.bottom}" />
+          </div>
+          <div class="form-group">
+            <label>Inner</label>
+            <input type="number" min="4" max="50" data-margin="inner" value="${book.margins.inner}" />
+          </div>
+          <div class="form-group">
+            <label>Outer</label>
+            <input type="number" min="4" max="50" data-margin="outer" value="${book.margins.outer}" />
+          </div>
+        </div>
+        <label class="checkbox-row">
+          <input type="checkbox" data-margin-mirror ${book.margins.mirror ? 'checked' : ''} />
+          Mirror Inner/Outer Margins (Bookbinding)
+        </label>
+        <label class="checkbox-row">
+          <input type="checkbox" data-print-opt="showMarginGuides" ${book.printOptions.showMarginGuides ? 'checked' : ''} />
+          Show Safe Margin Guides (Screen only)
+        </label>
+        <label class="checkbox-row">
+          <input type="checkbox" data-print-opt="showCenterGuides" ${book.printOptions.showCenterGuides !== false ? 'checked' : ''} />
+          Show Center Reference Lines (V &amp; H)
+        </label>
+        <label class="checkbox-row">
+          <input type="checkbox" data-print-opt="cropMarks" ${book.printOptions.cropMarks ? 'checked' : ''} />
+          Show Print Crop Marks on PDF
+        </label>
+      </div>
+    `;
+  }
+}
+
+// Inspector Event Delegation
+inspectorBodyEl.addEventListener('input', (e) => {
+  const el = e.target;
+  suppressInspectorRender = true;
+  try {
+    if (el.dataset.pageBind) {
+      store.updateActivePage({ [el.dataset.pageBind]: el.value });
+    } else if (el.dataset.pageNum) {
+      store.updateActivePage({ [el.dataset.pageNum]: Number(el.value) });
+    } else if (el.dataset.layerBind && store.state.selectedLayerId) {
+      store.updateLayer(store.state.selectedLayerId, { [el.dataset.layerBind]: el.value });
+    } else if (el.dataset.layerNum && store.state.selectedLayerId) {
+      store.updateLayer(store.state.selectedLayerId, { [el.dataset.layerNum]: Number(el.value) });
+    } else if (el.dataset.margin) {
+      store.state.book.margins[el.dataset.margin] = Number(el.value);
+      store.notify();
+    }
+
+    // Update range label & paired inputs in-place without rebuilding inspector DOM
+    if (el.dataset.pageNum) {
+      const group = el.closest('.form-group');
+      if (group) {
+        group.querySelectorAll(`[data-page-num="${el.dataset.pageNum}"]`).forEach(sibling => {
+          if (sibling !== el) sibling.value = el.value;
+        });
+      }
+    }
+    if (el.type === 'range' || el.dataset.pageNum === 'poemWidthPct') {
+      const label = el.closest('.form-group')?.querySelector('label');
+      if (label) {
+        const val = el.dataset.layerNum === 'opacity'
+          ? `${Math.round(Number(el.value) * 100)}%`
+          : el.value;
+        label.textContent = label.textContent.replace(/\([^)]*\)/, `(${val}${label.textContent.includes('pt)') ? 'pt' : label.textContent.includes('%)') ? '%' : label.textContent.includes('px)') ? 'px' : label.textContent.includes('°)') ? '°' : ''})`);
+      }
+    }
+  } finally {
+    suppressInspectorRender = false;
+  }
+});
+
+inspectorBodyEl.addEventListener('change', (e) => {
+  const el = e.target;
+  if (el.dataset.pageNumSelect) {
+    store.updateActivePage({ [el.dataset.pageNumSelect]: Number(el.value) });
+  } else if (el.dataset.pageNum) {
+    store.updateActivePage({ [el.dataset.pageNum]: Number(el.value) });
+  } else if (el.dataset.tocInclude) {
+    const page = store.getActivePage();
+    if (!page) return;
+    const curr = Array.isArray(page.tocIncludeTypes) ? [...page.tocIncludeTypes] : ['shayari', 'nazm', 'ghazal', 'dedication', 'quote'];
+    const tid = el.dataset.tocInclude;
+    const next = el.checked ? [...new Set([...curr, tid])] : curr.filter(x => x !== tid);
+    store.updateActivePage({ tocIncludeTypes: next });
+  } else if (el.dataset.pageCheck) {
+    store.updateActivePage({ [el.dataset.pageCheck]: el.checked });
+  } else if (el.dataset.marginMirror !== undefined) {
+    store.state.book.margins.mirror = el.checked;
+    store.notify();
+  } else if (el.dataset.printOpt) {
+    store.state.book.printOptions[el.dataset.printOpt] = el.checked;
+    store.notify();
+  } else if (el.dataset.bookNumFmt !== undefined) {
+    store.state.book.pageNumbering.format = el.value;
+    store.notify();
+  } else if (el.dataset.bookNumPos !== undefined) {
+    store.state.book.pageNumbering.position = el.value;
+    store.notify();
+  } else if (el.id === 'input-upload-png' && el.files?.[0]) {
+    const file = el.files[0];
+    const reader = new FileReader();
+    reader.onload = () => {
+      const asset = store.addAsset(file.name, reader.result);
+      store.addLayerToActivePage({
+        kind: 'png',
+        src: asset.dataUrl,
+        name: asset.name,
+        x: 50,
+        y: 25,
+        widthPct: 28,
+        opacity: 1,
+        rotation: 0
+      });
+    };
+    reader.readAsDataURL(file);
+  }
+});
+
+inspectorBodyEl.addEventListener('click', (e) => {
+  const stepBtn = e.target.closest('[data-step-prop]');
+  if (stepBtn) {
+    const prop = stepBtn.dataset.stepProp;
+    const step = Number(stepBtn.dataset.step);
+    const min = Number(stepBtn.dataset.min);
+    const max = Number(stepBtn.dataset.max);
+    const curr = Number(stepBtn.dataset.curr);
+    const next = Math.max(min, Math.min(max, +(curr + step).toFixed(2)));
+    store.updateActivePage({ [prop]: next });
+    return;
+  }
+  const setPropBtn = e.target.closest('[data-set-prop]');
+  if (setPropBtn) {
+    store.updateActivePage({ [setPropBtn.dataset.setProp]: setPropBtn.dataset.val });
+    return;
+  }
+  const setNumPropBtn = e.target.closest('[data-set-num-prop]');
+  if (setNumPropBtn) {
+    store.updateActivePage({ [setNumPropBtn.dataset.setNumProp]: Number(setNumPropBtn.dataset.val) });
+    return;
+  }
+  if (e.target.closest('#btn-toggle-equal-shers')) {
+    const page = store.getActivePage();
+    const curr = !!page?.equalWidthShers;
+    const patch = { equalWidthShers: !curr };
+    if (!curr) patch.poemWidthPct = 'auto';
+    store.updateActivePage(patch);
+    return;
+  }
+  const placeVecBtn = e.target.closest('[data-place-vector]');
+  if (placeVecBtn) {
+    store.addLayerToActivePage({
+      kind: 'vector',
+      vectorId: placeVecBtn.dataset.placeVector,
+      x: 50,
+      y: 24,
+      widthPct: 24,
+      opacity: 0.9
+    });
+    return;
+  }
+  const titleDivBtn = e.target.closest('[data-set-title-divider]');
+  if (titleDivBtn) {
+    store.updateActivePage({ titleDivider: titleDivBtn.dataset.setTitleDivider });
+    return;
+  }
+  const divBtn = e.target.closest('[data-set-divider]');
+  if (divBtn) {
+    store.updateActivePage({ divider: divBtn.dataset.setDivider });
+    return;
+  }
+  const assetBtn = e.target.closest('[data-place-asset]');
+  if (assetBtn) {
+    const asset = store.state.assets.find(a => a.id === assetBtn.dataset.placeAsset);
+    if (asset) {
+      store.addLayerToActivePage({
+        kind: 'png',
+        src: asset.dataUrl,
+        name: asset.name,
+        x: 50,
+        y: 50,
+        widthPct: 28,
+        opacity: 1,
+        rotation: 0
+      });
+    }
+    return;
+  }
+  if (e.target.id === 'btn-add-text-layer') {
+    store.addLayerToActivePage({
+      kind: 'text',
+      text: 'Custom Note / Date',
+      x: 50,
+      y: 82,
+      fontSizePt: 10,
+      italic: true,
+      opacity: 0.85
+    });
+    activeTab = 'vectors';
+    document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === 'vectors'));
+    renderInspector();
+    return;
+  }
+  if (e.target.id === 'btn-jump-vectors') {
+    activeTab = 'vectors';
+    document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === 'vectors'));
+    renderInspector();
+    return;
+  }
+  if (e.target.id === 'btn-add-floating-vec') {
+    const sel = document.getElementById('select-floating-vec');
+    const vecId = sel ? sel.value : 'mughal-flourish';
+    store.addLayerToActivePage({
+      kind: 'vector',
+      vectorId: vecId,
+      x: 50,
+      y: 18,
+      widthPct: 48,
+      opacity: 0.9
+    });
+    return;
+  }
+  if (e.target.id === 'btn-reset-positions') {
+    store.updateActivePage({ titleOffsetX: 0, titleOffsetY: 0, bodyOffsetX: 0, bodyOffsetY: 0 });
+    return;
+  }
+  if (e.target.id === 'btn-reset-spacing') {
+    store.updateActivePage({ letterSpacing: 0, wordSpacing: 0 });
+    return;
+  }
+  if (e.target.id === 'btn-center-layer' && store.state.selectedLayerId) {
+    store.updateLayer(store.state.selectedLayerId, { x: 50, y: 50 });
+    return;
+  }
+  if (e.target.id === 'btn-delete-layer' && store.state.selectedLayerId) {
+    store.deleteLayer(store.state.selectedLayerId);
+    return;
+  }
+  if (e.target.id === 'btn-apply-typo-all') {
+    store.applyTypographyAndLayoutToAll();
+    return;
+  }
+  if (e.target.id === 'btn-reset-page-colors') {
+    store.updateActivePage({ customBg: '', customText: '', customAccent: '', paperTexture: '' });
+  }
+});
+
+// =========================================================
+// TOPBAR CONTROLS: VIEW MODE, ZOOM, SAVE/LOAD, QUICK ADD
+// =========================================================
+document.querySelectorAll('.seg-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.seg-btn').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    store.state.viewMode = btn.dataset.view;
+    store.notify();
+  });
+});
+
+document.getElementById('btn-zoom-in').addEventListener('click', () => {
+  store.state.zoom = Math.min(1.5, +(store.state.zoom + 0.1).toFixed(2));
+  store.notify();
+});
+
+document.getElementById('btn-zoom-out').addEventListener('click', () => {
+  store.state.zoom = Math.max(0.4, +(store.state.zoom - 0.1).toFixed(2));
+  store.notify();
+});
+
+// Save / Load Project JSON
+document.getElementById('btn-save-json').addEventListener('click', () => {
+  const blob = new Blob([JSON.stringify(store.state, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `${(store.state.book.title || 'sukhan-book').toLowerCase().replace(/[^a-z0-9]+/g, '-')}.json`;
+  a.click();
+  URL.revokeObjectURL(url);
+});
+
+document.getElementById('input-load-json').addEventListener('change', (e) => {
+  const file = e.target.files?.[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    try {
+      store.importJSON(reader.result);
+    } catch (err) {
+      alert(err.message);
+    }
+  };
+  reader.readAsText(file);
+});
+
+// =========================================================
+// QUICK ADD SHAYARI MODAL
+// =========================================================
+const quickAddModal = document.getElementById('modal-quick-add');
+document.getElementById('btn-quick-add').addEventListener('click', () => {
+  quickAddModal.classList.remove('hidden');
+  document.getElementById('qa-body').focus();
+});
+
+document.getElementById('btn-qa-submit').addEventListener('click', () => {
+  const type = document.getElementById('qa-type').value;
+  const dir = document.getElementById('qa-dir').value;
+  const title = document.getElementById('qa-title').value.trim();
+  const body = document.getElementById('qa-body').value.trim();
+  const poet = document.getElementById('qa-poet').value.trim();
+  const subtitle = document.getElementById('qa-subtitle').value.trim();
+  const translation = document.getElementById('qa-translation').value.trim();
+
+  if (!body) {
+    alert('Please enter your shayari or nazm text.');
+    return;
+  }
+
+  store.addPage({
+    type,
+    dir,
+    title: title || 'Untitled',
+    body,
+    poet,
+    subtitle,
+    translation,
+    bodyFont: dir === 'rtl' ? 'nastaliq' : ''
+  });
+
+  document.getElementById('qa-title').value = '';
+  document.getElementById('qa-body').value = '';
+  document.getElementById('qa-poet').value = '';
+  document.getElementById('qa-subtitle').value = '';
+  document.getElementById('qa-translation').value = '';
+  quickAddModal.classList.add('hidden');
+});
+
+// =========================================================
+// SETUP WIZARD MODAL (THEME + TRIM SIZE + BOOK INFO)
+// =========================================================
+const setupModal = document.getElementById('modal-setup');
+const setupBody = document.getElementById('setup-modal-body');
+
+function openSetupModal() {
+  const book = store.state.book;
+  setupBody.innerHTML = `
+    <div class="form-grid">
+      <div class="form-group">
+        <label>Book Title</label>
+        <input id="setup-title" type="text" value="${escAttr(book.title)}" />
+      </div>
+      <div class="form-group">
+        <label>Poet / Author Name</label>
+        <input id="setup-author" type="text" value="${escAttr(book.author)}" />
+      </div>
+    </div>
+
+    <div class="form-group">
+      <label>1. Choose Book Language / Script</label>
+      <div class="size-cards-grid">
+        ${LANGUAGES.map(l => `
+          <div class="size-card ${(book.language || 'roman') === l.id ? 'active' : ''}" data-pick-lang="${l.id}">
+            <div style="font-weight:600;font-size:12.5px;">${l.name}</div>
+            <div style="font-size:11px;color:var(--ui-muted);">${l.desc}</div>
+          </div>
+        `).join('')}
+      </div>
+    </div>
+
+    <div class="form-group">
+      <label>2. Choose Book Theme</label>
+      <div class="theme-cards-grid">
+        ${THEMES.map(t => `
+          <div class="theme-card ${book.themeId === t.id ? 'active' : ''}" data-pick-theme="${t.id}">
+            <div class="theme-swatch-bar" style="background:${t.bg};color:${t.text};border:1px solid ${t.border};">
+              <span>Aa</span>
+              <span style="color:${t.accent};">✦</span>
+            </div>
+            <div style="font-weight:600;font-size:12.5px;">${t.name}</div>
+            <div style="font-size:11px;color:var(--ui-muted);">${t.desc}</div>
+          </div>
+        `).join('')}
+      </div>
+    </div>
+
+    <div class="form-group">
+      <label>3. Choose Print Trim Size</label>
+      <div class="size-cards-grid">
+        ${TRIM_SIZES.map(s => `
+          <div class="size-card ${book.trimSizeId === s.id ? 'active' : ''}" data-pick-size="${s.id}">
+            <div style="font-weight:600;font-size:12.5px;">${s.name}</div>
+            <div style="font-size:11px;color:var(--ui-muted);">${s.desc}</div>
+          </div>
+        `).join('')}
+      </div>
+    </div>
+
+    <div id="custom-size-inputs" class="form-grid ${book.trimSizeId === 'custom' ? '' : 'hidden'}">
+      <div class="form-group">
+        <label>Custom Width (mm)</label>
+        <input id="setup-cw" type="number" min="60" max="350" value="${book.customWidthMm}" />
+      </div>
+      <div class="form-group">
+        <label>Custom Height (mm)</label>
+        <input id="setup-ch" type="number" min="80" max="450" value="${book.customHeightMm}" />
+      </div>
+    </div>
+  `;
+  setupModal.classList.remove('hidden');
+}
+
+setupBody.addEventListener('click', (e) => {
+  const lCard = e.target.closest('[data-pick-lang]');
+  if (lCard) {
+    store.applyLanguage(lCard.dataset.pickLang);
+    openSetupModal();
+    return;
+  }
+  const tCard = e.target.closest('[data-pick-theme]');
+  if (tCard) {
+    store.applyTheme(tCard.dataset.pickTheme, true);
+    openSetupModal();
+    return;
+  }
+  const sCard = e.target.closest('[data-pick-size]');
+  if (sCard) {
+    store.updateBook({ trimSizeId: sCard.dataset.pickSize });
+    openSetupModal();
+  }
+});
+
+document.getElementById('btn-book-setup').addEventListener('click', openSetupModal);
+
+document.getElementById('btn-finish-setup').addEventListener('click', () => {
+  const title = document.getElementById('setup-title').value.trim();
+  const author = document.getElementById('setup-author').value.trim();
+  const cw = Number(document.getElementById('setup-cw')?.value) || 148;
+  const ch = Number(document.getElementById('setup-ch')?.value) || 210;
+
+  store.state.setupCompleted = true;
+  store.updateBook({
+    title: title || 'Rang-e-Sukhan',
+    author: author || '',
+    customWidthMm: cw,
+    customHeightMm: ch
+  });
+  setupModal.classList.add('hidden');
+});
+
+// =========================================================
+// PRINT-READY PDF EXPORT
+// =========================================================
+const printModal = document.getElementById('modal-print');
+const printModalBody = document.getElementById('print-modal-body');
+
+document.getElementById('btn-export-pdf').addEventListener('click', () => {
+  const trim = store.getTrimSize();
+  const state = store.state;
+  printModalBody.innerHTML = `
+    <p style="margin:0;line-height:1.6;">
+      Your book <strong>${escAttr(state.book.title)}</strong> (${state.pages.length} pages) is formatted at exact physical trim size:
+      <strong>${trim.widthMm} mm × ${trim.heightMm} mm</strong>.
+    </p>
+    <div class="section-card">
+      <div class="section-title">Print Dialog Checklist</div>
+      <ul style="margin:0;padding-left:18px;line-height:1.7;color:var(--ui-muted);">
+        <li>Destination: <strong>Save as PDF</strong></li>
+        <li>Margins: <strong>None</strong> (your book's inner/outer margins are already built in)</li>
+        <li>Options: Enable <strong>Background graphics</strong> so paper colors &amp; textures print</li>
+        <li>Scale: <strong>100% / Default</strong></li>
+      </ul>
+    </div>
+  `;
+  printModal.classList.remove('hidden');
+});
+
+document.getElementById('btn-confirm-print').addEventListener('click', () => {
+  const trim = store.getTrimSize();
+  const state = store.state;
+
+  dynamicPrintStyleEl.textContent = `
+    @page {
+      size: ${trim.widthMm}mm ${trim.heightMm}mm;
+      margin: 0;
+    }
+  `;
+
+  printContainerEl.innerHTML = state.pages.map((p, i) => `
+    <div class="print-page-slot" style="width:${trim.widthMm}mm;height:${trim.heightMm}mm;">
+      ${renderPageHTML(p, i, state, { trimSize: trim, interactive: false, isPrint: true })}
+    </div>
+  `).join('');
+  applyAutoPoemWidth(printContainerEl);
+
+  printModal.classList.add('hidden');
+  setTimeout(() => {
+    window.print();
+  }, 120);
+});
+
+// Close modal buttons
+document.querySelectorAll('.modal-close').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.getElementById(btn.dataset.close)?.classList.add('hidden');
+  });
+});
+
+// Subscribe & Initial Render
+store.subscribe(renderAll);
+renderAll();
+
+if (!store.state.setupCompleted) {
+  openSetupModal();
+}

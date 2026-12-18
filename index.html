@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Sukhan | Poetry &amp; Shayari Book Formatter</title>
+  <link rel="stylesheet" href="styles/main.css?v=32" />
+  <link rel="stylesheet" href="styles/print.css?v=32" media="print" />
+  <style id="dynamic-print-page-style"></style>
+</head>
+<body>
+  <div id="app-shell" class="app-shell">
+    <!-- Top Studio Bar -->
+    <header class="topbar no-print">
+      <div class="topbar-left">
+        <div class="brand">
+          <div class="brand-name">Sukhan</div>
+        </div>
+        <div class="divider-v"></div>
+        <button id="btn-book-setup" class="btn btn-ghost" title="Theme, Book Size &amp; Margins">
+          <span id="badge-theme-size">Diwan-e-Classic • A5</span>
+        </button>
+      </div>
+
+      <div class="topbar-center">
+        <div class="segmented" role="group" aria-label="View mode">
+          <button class="seg-btn active" data-view="single">Single</button>
+          <button class="seg-btn" data-view="spread">Spread</button>
+          <button class="seg-btn" data-view="grid">Grid</button>
+        </div>
+        <div class="zoom-controls">
+          <button id="btn-zoom-out" class="btn-icon" title="Zoom Out">−</button>
+          <span id="zoom-label">85%</span>
+          <button id="btn-zoom-in" class="btn-icon" title="Zoom In">+</button>
+        </div>
+      </div>
+
+      <div class="topbar-right">
+        <button id="btn-quick-add" class="btn btn-secondary">+ Add Shayari</button>
+        <button id="btn-save-json" class="btn btn-ghost" title="Download Book Project (.json)">Save</button>
+        <label class="btn btn-ghost" title="Open Book Project (.json)">
+          Open
+          <input id="input-load-json" type="file" accept=".json" hidden />
+        </label>
+        <button id="btn-export-pdf" class="btn btn-primary">Export PDF</button>
+      </div>
+    </header>
+
+    <!-- Main 3-Pane Studio -->
+    <main class="studio-workspace no-print">
+      <!-- Left Sidebar: Pages List -->
+      <aside class="sidebar-left">
+        <div class="panel-header">
+          <span>Pages (<span id="page-count">0</span>)</span>
+          <div class="panel-actions">
+            <button id="btn-add-page-menu" class="btn btn-xs btn-secondary">+ New</button>
+          </div>
+        </div>
+        <div id="add-page-dropdown" class="add-page-dropdown hidden"></div>
+        <div id="pages-list" class="pages-list"></div>
+      </aside>
+
+      <!-- Center: Live WYSIWYG Canvas -->
+      <section class="canvas-stage" id="canvas-stage">
+        <div id="canvas-viewport" class="canvas-viewport"></div>
+      </section>
+
+      <!-- Right Sidebar: Complete Page & Book Customizer -->
+      <aside class="sidebar-right">
+        <div class="inspector-tabs">
+          <button class="tab-btn active" data-tab="content">Content</button>
+          <button class="tab-btn" data-tab="typography">Typography</button>
+          <button class="tab-btn" data-tab="vectors">Vectors &amp; PNG</button>
+          <button class="tab-btn" data-tab="page">Page &amp; Print</button>
+        </div>
+        <div id="inspector-body" class="inspector-body"></div>
+      </aside>
+    </main>
+
+    <!-- Print-Only Container (Rendered at exact physical mm dimensions) -->
+    <div id="print-container" class="print-only"></div>
+  </div>
+
+  <!-- Setup Wizard Modal (Theme + Size + Book Info) -->
+  <div id="modal-setup" class="modal-backdrop hidden no-print">
+    <div class="modal modal-lg">
+      <div class="modal-header">
+        <h2>Book Setup — Theme, Trim Size &amp; Identity</h2>
+        <button class="btn-icon modal-close" data-close="modal-setup">✕</button>
+      </div>
+      <div class="modal-body" id="setup-modal-body"></div>
+      <div class="modal-footer">
+        <button class="btn btn-primary" id="btn-finish-setup">Apply &amp; Start Formatting</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Quick Add Shayari / Nazm Modal -->
+  <div id="modal-quick-add" class="modal-backdrop hidden no-print">
+    <div class="modal">
+      <div class="modal-header">
+        <h2>Add Shayari, Nazm, or Ghazal</h2>
+        <button class="btn-icon modal-close" data-close="modal-quick-add">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-grid">
+          <div class="form-group">
+            <label>Piece Type</label>
+            <select id="qa-type">
+              <option value="shayari">Shayari / Sher</option>
+              <option value="nazm">Nazm / Poem</option>
+              <option value="ghazal">Ghazal</option>
+              <option value="quote">Quote / Thought</option>
+              <option value="dedication">Dedication / Preface</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label>Script Direction</label>
+            <select id="qa-dir">
+              <option value="ltr">LTR (English / Hindi / Roman)</option>
+              <option value="rtl">RTL (Urdu / Arabic / Persian)</option>
+            </select>
+          </div>
+        </div>
+        <div class="form-group">
+          <label>Title (optional)</label>
+          <input id="qa-title" type="text" placeholder="e.g., Khamoshi, Yaad, Dil-e-Nadaan..." />
+        </div>
+        <div class="form-group">
+          <label>Shayari / Nazm Text</label>
+          <textarea id="qa-body" rows="7" placeholder="Paste or type your shayari here...&#10;Use a blank line between stanzas or couplets."></textarea>
+        </div>
+        <div class="form-grid">
+          <div class="form-group">
+            <label>Poet / Takhallus</label>
+            <input id="qa-poet" type="text" placeholder="e.g., — Mirza Ghalib" />
+          </div>
+          <div class="form-group">
+            <label>Subtitle / Tag</label>
+            <input id="qa-subtitle" type="text" placeholder="e.g., Sher • IV" />
+          </div>
+        </div>
+        <div class="form-group">
+          <label>Translation / Meaning (optional)</label>
+          <textarea id="qa-translation" rows="2" placeholder="Optional English meaning or footnote..."></textarea>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-ghost modal-close" data-close="modal-quick-add">Cancel</button>
+        <button class="btn btn-primary" id="btn-qa-submit">Add Page to Book</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Print / PDF Export Guidance Modal -->
+  <div id="modal-print" class="modal-backdrop hidden no-print">
+    <div class="modal">
+      <div class="modal-header">
+        <h2>Export Print-Ready PDF</h2>
+        <button class="btn-icon modal-close" data-close="modal-print">✕</button>
+      </div>
+      <div class="modal-body" id="print-modal-body"></div>
+      <div class="modal-footer">
+        <button class="btn btn-ghost modal-close" data-close="modal-print">Cancel</button>
+        <button class="btn btn-primary" id="btn-confirm-print">Open Print / Save as PDF</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="js/app.js?v=32"></script>
+</body>
+</html>

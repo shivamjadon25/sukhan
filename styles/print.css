@@ -1,0 +1,52 @@
+@media print {
+  * {
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  html, body {
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #fff !important;
+    height: auto !important;
+    overflow: visible !important;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+
+  .app-shell {
+    display: block !important;
+    height: auto !important;
+    overflow: visible !important;
+  }
+
+  .print-only {
+    display: block !important;
+  }
+
+  .print-page-slot {
+    page-break-after: always;
+    break-after: page;
+    margin: 0;
+    padding: 0;
+  }
+
+  .print-page-slot:last-child {
+    page-break-after: auto;
+    break-after: auto;
+  }
+
+  .margin-guide,
+  .center-guide,
+  .poem-width-handle,
+  .layer-resize-handle {
+    display: none !important;
+  }
+
+  .piece-body.equal-shers,
+  .interactive-block:hover .piece-body {
+    outline: none !important;
+  }
+}

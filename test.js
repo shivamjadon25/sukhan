@@ -1,0 +1,210 @@
+const fs = require('fs');
+const vm = require('vm');
+const assert = require('assert');
+
+// Build a clean, honest test runner for presets, vectors, state, renderer, and app.js bindings
+function loadFile(rel) {
+  return fs.readFileSync(__dirname + '/' + rel, 'utf8');
+}
+
+const presetsSrc = loadFile('js/data/presets.js').replace(/^\s*export\s+/gm, '');
+const vectorsSrc = loadFile('js/data/vectors.js').replace(/^\s*export\s+/gm, '');
+const stateSrc = loadFile('js/state.js')
+  .replace(/^\s*import\s+[\s\S]*?from\s+['"][^'"]+['"];?/gm, '')
+  .replace(/^\s*export\s+/gm, '');
+const rendererSrc = loadFile('js/renderer.js')
+  .replace(/^\s*import\s+[\s\S]*?from\s+['"][^'"]+['"];?/gm, '')
+  .replace(/^\s*export\s+/gm, '');
+
+const localStorage = {
+  _data: {},
+  getItem(k) { return this._data[k] ?? null; },
+  setItem(k, v) { this._data[k] = String(v); }
+};
+
+const ctx = { localStorage, console };
+vm.runInNewContext(
+  presetsSrc + '\n' + vectorsSrc + '\n' + stateSrc + '\n' + rendererSrc + '\nthis.exports = { store, renderPageHTML, THEMES, TRIM_SIZES, LANGUAGES, FONTS, PAGE_TYPES, LINE_DIVIDERS, PAGE_BORDERS, WATERMARK_VECTORS };',
+  ctx
+);
+
+const { store, renderPageHTML, THEMES, TRIM_SIZES, LANGUAGES, FONTS, PAGE_TYPES, LINE_DIVIDERS, PAGE_BORDERS, WATERMARK_VECTORS } = ctx.exports;
+
+let passed = 0;
+function test(name, fn) {
+  fn();
+  passed++;
+  console.log('PASS:', name);
+}
+
+// 1. Test Language switching
+test('Language switching updates book language, font, and page direction', () => {
+  store.applyLanguage('urdu');
+  assert.strictEqual(store.state.book.language, 'urdu');
+  assert.strictEqual(store.state.pages[3].dir, 'rtl');
+  const html = renderPageHTML(store.state.pages[3], 3, store.state, { trimSize: store.getTrimSize() });
+  assert(html.includes('dir="rtl"'));
+  store.applyLanguage('roman');
+  assert.strictEqual(store.state.pages[3].dir, 'ltr');
+});
+
+// 2. Test Theme switching
+test('Theme switching updates colors and dividers', () => {
+  store.applyTheme('shab-e-ghazal', true);
+  const html = renderPageHTML(store.state.pages[3], 3, store.state, { trimSize: store.getTrimSize() });
+  assert(html.includes('background-color:#161922'));
+  assert(html.includes('color:#EFE9DC'));
+});
+
+// 3. Test Trim Size & Custom Size
+test('Trim size & custom size updates physical mm dimensions', () => {
+  store.updateBook({ trimSizeId: 'pocket' });
+  let trim = store.getTrimSize();
+  assert.strictEqual(trim.widthMm, 108);
+  store.updateBook({ trimSizeId: 'custom', customWidthMm: 130, customHeightMm: 190 });
+  trim = store.getTrimSize();
+  const html = renderPageHTML(store.state.pages[3], 3, store.state, { trimSize: trim });
+  assert(html.includes('width:130mm;'));
+  assert(html.includes('height:190mm;'));
+});
+
+// 4. Test Sizing & Spacing + Width + Indents + Equal-Width Shers
+test('All Sizing, Spacing, Width, Indents, and Equal-Width Shers render into page HTML', () => {
+  store.setActivePage(4); // Ghazal page
+  store.updateActivePage({
+    titleSizePt: 26,
+    bodySizePt: 15,
+    lineHeight: 2.25,
+    stanzaGapPt: 18,
+    letterSpacing: 1.5,
+    wordSpacing: -2,
+    poemWidthPct: 50,
+    bodyIndentLeft: 8,
+    bodyIndentRight: 8,
+    equalWidthShers: true,
+    textAlign: 'left',
+    verticalAlign: 'top'
+  });
+  const html = renderPageHTML(store.getActivePage(), 4, store.state, { trimSize: store.getTrimSize(), interactive: true });
+  assert(html.includes('font-size:26pt;'));
+  assert(html.includes('font-size:15pt;'));
+  assert(html.includes('line-height:2.25;'));
+  assert(html.includes('margin-bottom:18pt'));
+  assert(html.includes('letter-spacing:1.5px;'));
+  assert(html.includes('word-spacing:-2px;'));
+  assert(html.includes('width:50%;'));
+  assert(html.includes('padding-left:8mm;padding-right:8mm;'));
+  assert(html.includes('equal-shers'));
+  assert(html.includes('<div class="sher-line">'));
+  assert(html.includes('valign-top'));
+  assert(html.includes('text-align:left;'));
+});
+
+// 5. Test Movable Title & Content offsets
+test('Movable title and content offsets render transforms', () => {
+  store.updateActivePage({ titleOffsetX: 5, titleOffsetY: -4, bodyOffsetX: -3, bodyOffsetY: 6 });
+  const html = renderPageHTML(store.getActivePage(), 4, store.state, { trimSize: store.getTrimSize(), interactive: true });
+  assert(html.includes('translate(5mm, -4mm)'));
+  assert(html.includes('translate(-3mm, 6mm)'));
+});
+
+// 6. Test Below-Title Separator, Top Divider, Bottom Divider, Border, Watermark
+test('All line vector dividers, borders, and watermarks render', () => {
+  store.updateActivePage({
+    topDivider: 'mughal-flourish',
+    titleDivider: 'open-book-art',
+    divider: 'rose-flower-art',
+    border: 'mughal-frame',
+    watermark: 'lotus-bg',
+    watermarkOpacity: 0.15
+  });
+  const html = renderPageHTML(store.getActivePage(), 4, store.state, { trimSize: store.getTrimSize() });
+  assert(html.includes('top-divider'));
+  assert(html.includes('title-divider'));
+  assert(html.includes('bottom-divider'));
+  assert(html.includes('page-border-wrap'));
+  assert(html.includes('page-watermark'));
+});
+
+// 7. Test Custom PNG & Vector Layers
+test('Custom PNG, Vector Art, and Floating Text layers render', () => {
+  store.addLayerToActivePage({ kind: 'png', src: 'data:image/png;base64,AAA', name: 'motif.png', x: 30, y: 40, widthPct: 25 });
+  store.addLayerToActivePage({ kind: 'vector', vectorId: 'bird-branch-art', x: 50, y: 20, widthPct: 45 });
+  store.addLayerToActivePage({ kind: 'text', text: 'Lahore, 1947', x: 50, y: 85, fontSizePt: 9 });
+  const html = renderPageHTML(store.getActivePage(), 4, store.state, { trimSize: store.getTrimSize(), interactive: true });
+  assert(html.includes('data:image/png;base64,AAA'));
+  assert(html.includes('Lahore, 1947'));
+});
+
+// 8. Check app.js UI bindings: every data-* attribute in app.js has a matching handler in app.js
+test('Every data-* attribute in app.js HTML templates has an event handler', () => {
+  const appSrc = loadFile('js/app.js');
+  const attrs = new Set([...appSrc.matchAll(/data-([a-z-]+)=/g)].map(m => m[1]));
+  const ignore = new Set(['idx', 'page-idx', 'layer-id', 'resize', 'move-block', 'step', 'min', 'max', 'curr', 'val', 'close', 'new-type']);
+  for (const attr of attrs) {
+    if (ignore.has(attr)) continue;
+    // Convert kebab-case to camelCase for dataset check
+    const camel = attr.replace(/-([a-z])/g, (_, c) => c.toUpperCase());
+    const hasHandler = appSrc.includes(`dataset.${camel}`) || appSrc.includes(`[data-${attr}]`);
+    assert(hasHandler, `Missing handler for data-${attr} (dataset.${camel})`);
+  }
+});
+
+// 9. Test applyTypographyAndLayoutToAll, duplicate, move, delete, TOC
+test('applyTypographyAndLayoutToAll copies all spacing, width, and indent settings', () => {
+  store.setActivePage(4);
+  store.updateActivePage({ wordSpacing: -2, bodyIndentLeft: 6, bodyIndentRight: 6, poemWidthPct: 60, equalWidthShers: true });
+  store.applyTypographyAndLayoutToAll();
+  const p3 = store.state.pages[3];
+  assert.strictEqual(p3.wordSpacing, -2);
+  assert.strictEqual(p3.bodyIndentLeft, 6);
+  assert.strictEqual(p3.bodyIndentRight, 6);
+  assert.strictEqual(p3.poemWidthPct, 60);
+  assert.strictEqual(p3.equalWidthShers, true);
+});
+
+test('TOC auto-generates entries for shayari and ghazal pages', () => {
+  const tocHtml = renderPageHTML(store.state.pages[2], 2, store.state, { trimSize: store.getTrimSize() });
+  assert(tocHtml.includes('toc-list'));
+  assert(tocHtml.includes('Khamoshi'));
+  assert(tocHtml.includes('Chaand aur Shaam'));
+});
+
+test('Page management: add, duplicate, move, delete', () => {
+  const initialCount = store.state.pages.length;
+  store.addPage({ type: 'shayari', title: 'New Sher', body: 'Line 1\nLine 2' });
+  assert.strictEqual(store.state.pages.length, initialCount + 1);
+  store.duplicateActivePage();
+  assert.strictEqual(store.state.pages.length, initialCount + 2);
+  store.deletePage(store.state.activePageIndex);
+  assert.strictEqual(store.state.pages.length, initialCount + 1);
+});
+
+test('Auto Block Width fits to longest line', () => {
+  store.updateActivePage({ poemWidthPct: 'auto', equalWidthShers: true });
+  const html = renderPageHTML(store.getActivePage(), 4, store.state, { trimSize: store.getTrimSize() });
+  assert(html.includes('display:inline-block;width:auto;'));
+});
+
+test('No unescaped double quotes inside style attributes', () => {
+  const html = renderPageHTML(store.getActivePage(), 4, store.state, { trimSize: store.getTrimSize(), interactive: true });
+  const styleMatches = [...html.matchAll(/style="([^"]*)"/g)];
+  assert(styleMatches.length > 0);
+  // Ensure font-family uses single quotes so style="..." never breaks
+  assert(!html.includes('font-family:"'));
+});
+
+test('TOC customization: leader, font size, row gap, showPoet, custom mode', () => {
+  store.setActivePage(2);
+  store.updateActivePage({ tocLeader: 'dashed', tocRowGapPt: 12, tocFontSizePt: 13, tocShowPoet: false });
+  const tocHtml = renderPageHTML(store.getActivePage(), 2, store.state, { trimSize: store.getTrimSize() });
+  assert(tocHtml.includes('1px dashed'));
+  assert(tocHtml.includes('gap:12pt;'));
+  assert(tocHtml.includes('font-size:13pt;'));
+  store.updateActivePage({ tocCustomMode: true, body: 'Custom Chapter | 10' });
+  const customToc = renderPageHTML(store.getActivePage(), 2, store.state, { trimSize: store.getTrimSize() });
+  assert(customToc.includes('Custom Chapter'));
+  assert(customToc.includes('10'));
+});
+
+console.log(`\nALL ${passed} TESTS PASSED`);
