@@ -1,5 +1,5 @@
-import { FONTS, THEMES } from './data/presets.js?v=51';
-import { LINE_DIVIDERS, VECTOR_ARTS, WATERMARK_VECTORS, renderBorderSVG } from './data/vectors.js?v=51';
+import { FONTS, THEMES } from './data/presets.js?v=52';
+import { LINE_DIVIDERS, VECTOR_ARTS, WATERMARK_VECTORS, renderBorderSVG } from './data/vectors.js?v=52';
 
 function esc(str = '') {
   return String(str)

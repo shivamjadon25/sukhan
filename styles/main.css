@@ -947,10 +947,10 @@ textarea {
   color: #ffffff;
   font-size: 9.5px;
   font-family: "Inter", sans-serif;
-  padding: 2px 7px;
+  padding: 2px 8px;
   border-radius: 10px;
   cursor: grab;
-  opacity: 0;
+  opacity: 0.55;
   transition: opacity 0.15s;
   z-index: 25;
   white-space: nowrap;

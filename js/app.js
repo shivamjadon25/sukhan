@@ -1,7 +1,7 @@
-import { TRIM_SIZES, THEMES, FONTS, PAGE_TYPES, LANGUAGES, getFontsForLanguage } from './data/presets.js?v=51';
-import { LINE_DIVIDERS, VECTOR_ARTS, PAGE_BORDERS, WATERMARK_VECTORS } from './data/vectors.js?v=51';
-import { store } from './state.js?v=51';
-import { renderPageHTML } from './renderer.js?v=51';
+import { TRIM_SIZES, THEMES, FONTS, PAGE_TYPES, LANGUAGES, getFontsForLanguage } from './data/presets.js?v=52';
+import { LINE_DIVIDERS, VECTOR_ARTS, PAGE_BORDERS, WATERMARK_VECTORS } from './data/vectors.js?v=52';
+import { store } from './state.js?v=52';
+import { renderPageHTML } from './renderer.js?v=52';
 
 let activeTab = 'content';
 let suppressInspectorRender = false;
@@ -350,16 +350,16 @@ canvasViewportEl.addEventListener('mousedown', (e) => {
     return;
   }
 
-  const moveHandle = e.target.closest('[data-move-handle]');
+  const moveHandle = e.target.closest('[data-move-handle]') || (!e.target.closest('[contenteditable="true"]') && e.target.closest('[data-move-block]'));
   if (moveHandle) {
     e.preventDefault();
     e.stopPropagation();
-    const moveBlock = moveHandle.closest('[data-move-block]');
+    const moveBlock = moveHandle.closest('[data-move-block]') || moveHandle;
     const pageEl = moveHandle.closest('.book-page');
     const rect = pageEl.getBoundingClientRect();
     const blockRect = moveBlock.getBoundingClientRect();
     const trim = store.getTrimSize();
-    const blockType = moveHandle.dataset.moveHandle; // 'title' | 'body'
+    const blockType = moveBlock.dataset.moveBlock || moveHandle.dataset.moveHandle; // 'title' | 'body'
     const page = store.getActivePage();
     if (!page) return;
     const pxPerMmY = rect.height / trim.heightMm;
