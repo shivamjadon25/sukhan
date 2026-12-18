@@ -1,5 +1,5 @@
-import { FONTS, THEMES } from './data/presets.js?v=56';
-import { LINE_DIVIDERS, VECTOR_ARTS, WATERMARK_VECTORS, renderBorderSVG } from './data/vectors.js?v=56';
+import { FONTS, THEMES } from './data/presets.js?v=57';
+import { LINE_DIVIDERS, VECTOR_ARTS, WATERMARK_VECTORS, renderBorderSVG } from './data/vectors.js?v=57';
 
 function esc(str = '') {
   return String(str)
@@ -266,6 +266,17 @@ export function renderPageHTML(page, pageIndex, state, options = {}) {
         ${esc(layer.text || '')}
       </div>`;
     }
+    if (layer.kind === 'content') {
+      const lFont = layer.fontId ? getFontCss(layer.fontId) : bodyFont;
+      const lSize = layer.fontSizePt ?? bodySize;
+      const lLineH = layer.lineHeight ?? lineHeight;
+      const lAlign = layer.textAlign || 'center';
+      const lHtml = formatStanzas(layer.text || '', stanzaGap, false);
+      return `<div class="${cls} layer-content-block" data-layer-id="${layer.id}" style="${style}width:${layer.widthPct || 60}%;font-family:${lFont};font-size:${lSize}pt;line-height:${lLineH};color:${layer.color || textColor};text-align:${lAlign};">
+        <div class="layer-content-inner" ${interactive && editingField === 'all' ? `contenteditable="true" data-editable-layer="${layer.id}"` : ''}>${lHtml || 'New Content Area'}</div>
+        ${isSelected ? '<div class="layer-resize-handle" data-resize="true"></div>' : ''}
+      </div>`;
+    }
     return '';
   }).join('');
 
@@ -301,12 +312,11 @@ export function renderPageHTML(page, pageIndex, state, options = {}) {
       <div class="page-content-area valign-${page.verticalAlign || 'center'}"
            style="
              padding:${mTop}mm ${mRight}mm ${mBottom}mm ${mLeft}mm;
-             text-align:${page.textAlign || 'center'};
            ">
         <div class="page-inner-stack">
           <div class="movable-block ${interactive ? 'interactive-block' : ''}"
                data-move-block="title"
-               style="transform:translate(${titleX}mm, ${titleY}mm);">
+               style="transform:translate(${titleX}mm, ${titleY}mm);text-align:${page.titleAlign || 'center'};">
             ${interactive ? '<div class="block-move-pill" data-move-handle="title" title="Drag to move Title">⋮⋮ Move Title</div>' : ''}
             ${topDividerObj && topDividerObj.svg ? `<div class="ornament-divider top-divider" style="color:${accentColor};">${topDividerObj.svg}</div>` : ''}
             ${page.subtitle ? `<div class="piece-subtitle" ${interactive && (editingField === 'all' || editingField === 'subtitle') ? 'contenteditable="true" data-editable="subtitle"' : ''} data-dbl-edit="subtitle" style="color:${accentColor};font-family:${bodyFont};">${sanitizeInlineHTML(page.subtitle)}</div>` : ''}

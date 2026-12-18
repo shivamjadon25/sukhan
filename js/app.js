@@ -1,7 +1,7 @@
-import { TRIM_SIZES, THEMES, FONTS, PAGE_TYPES, LANGUAGES, getFontsForLanguage } from './data/presets.js?v=56';
-import { LINE_DIVIDERS, VECTOR_ARTS, PAGE_BORDERS, WATERMARK_VECTORS } from './data/vectors.js?v=56';
-import { store } from './state.js?v=56';
-import { renderPageHTML } from './renderer.js?v=56';
+import { TRIM_SIZES, THEMES, FONTS, PAGE_TYPES, LANGUAGES, getFontsForLanguage } from './data/presets.js?v=57';
+import { LINE_DIVIDERS, VECTOR_ARTS, PAGE_BORDERS, WATERMARK_VECTORS } from './data/vectors.js?v=57';
+import { store } from './state.js?v=57';
+import { renderPageHTML } from './renderer.js?v=57';
 
 let activeTab = 'content';
 let suppressInspectorRender = false;
@@ -135,6 +135,14 @@ function renderPagesSidebar() {
 function syncAllEditablesOnActivePage() {
   const activeWrap = canvasViewportEl.querySelector(`[data-page-idx="${store.state.activePageIndex}"]`);
   activeWrap?.querySelectorAll('[data-editable]').forEach(ed => syncEditableToStore(ed));
+  activeWrap?.querySelectorAll('[data-editable-layer]').forEach(ed => {
+    const layerId = ed.dataset.editableLayer;
+    const layer = store.getActivePage()?.layers?.find(l => l.id === layerId);
+    if (layer) {
+      layer.text = serializeEditableBody(ed);
+      store.save();
+    }
+  });
 }
 
 pagesListEl.addEventListener('click', (e) => {
@@ -626,7 +634,18 @@ function syncEditableToStore(editableEl) {
 
 canvasViewportEl.addEventListener('input', (e) => {
   const editable = e.target.closest('[data-editable]');
-  if (editable) syncEditableToStore(editable);
+  if (editable) {
+    syncEditableToStore(editable);
+    return;
+  }
+  const layerEd = e.target.closest('[data-editable-layer]');
+  if (layerEd) {
+    const layer = store.getActivePage()?.layers?.find(l => l.id === layerEd.dataset.editableLayer);
+    if (layer) {
+      layer.text = serializeEditableBody(layerEd);
+      store.save();
+    }
+  }
 });
 
 canvasViewportEl.addEventListener('focusout', (e) => {
@@ -910,10 +929,14 @@ function renderInspector() {
       </div>
 
       <div class="section-card">
-        <div class="section-title">Add to Page</div>
+        <div class="section-title">Multiple Content Areas &amp; Layers</div>
         <div class="form-grid">
-          <button class="btn btn-secondary" id="btn-add-text-layer">+ Floating Text</button>
-          <button class="btn btn-secondary" id="btn-jump-vectors">+ Vector Art / PNG</button>
+          <button type="button" class="btn btn-secondary" id="btn-add-content-area">+ New Content Area</button>
+          <button type="button" class="btn btn-secondary" id="btn-copy-content-area">Copy Content Area</button>
+        </div>
+        <div class="form-grid">
+          <button type="button" class="btn btn-secondary" id="btn-add-text-layer">+ Floating Text</button>
+          <button type="button" class="btn btn-secondary" id="btn-jump-vectors">+ Vector Art / PNG</button>
         </div>
       </div>
     `;
@@ -957,9 +980,17 @@ function renderInspector() {
       </div>
 
       <div class="section-card">
-        <div class="section-title">Paragraph &amp; Alignment</div>
+        <div class="section-title">Separate Title &amp; Content Alignment</div>
         <div class="form-group">
-          <label>Horizontal Alignment</label>
+          <label>Title Position / Alignment</label>
+          <div class="btn-group-row btn-group-row-3">
+            ${['left', 'center', 'right'].map(a => `
+              <button type="button" class="pill-btn ${(page.titleAlign || 'center') === a ? 'active' : ''}" data-set-prop="titleAlign" data-val="${a}">${a[0].toUpperCase() + a.slice(1)}</button>
+            `).join('')}
+          </div>
+        </div>
+        <div class="form-group">
+          <label>Content Text Alignment</label>
           <div class="btn-group-row">
             ${['left', 'center', 'right', 'justify'].map(a => `
               <button type="button" class="pill-btn ${(page.textAlign || 'center') === a ? 'active' : ''}" data-set-prop="textAlign" data-val="${a}">${a[0].toUpperCase() + a.slice(1)}</button>
@@ -1126,8 +1157,31 @@ function renderInspector() {
 
       ${selectedLayer ? `
         <div class="section-card" style="border-color:#3b82f6;">
-          <div class="section-title" style="color:#60a5fa;">Selected Layer Controls</div>
-          ${selectedLayer.kind === 'text' ? `
+          <div class="section-title" style="color:#60a5fa;">Selected ${selectedLayer.kind === 'content' ? 'Content Area' : 'Layer'} Controls</div>
+          ${selectedLayer.kind === 'content' ? `
+            <div class="form-group">
+              <label>Content Text</label>
+              <textarea rows="4" data-layer-bind="text">${escAttr(selectedLayer.text || '')}</textarea>
+            </div>
+            <div class="form-grid">
+              <div class="form-group">
+                <label>Font Size (${selectedLayer.fontSizePt ?? 12}pt)</label>
+                <input type="number" min="7" max="36" step="0.5" data-layer-num="fontSizePt" value="${selectedLayer.fontSizePt ?? 12}" />
+              </div>
+              <div class="form-group">
+                <label>Alignment</label>
+                <select data-layer-bind="textAlign">
+                  <option value="left" ${selectedLayer.textAlign === 'left' ? 'selected' : ''}>Left</option>
+                  <option value="center" ${(selectedLayer.textAlign || 'center') === 'center' ? 'selected' : ''}>Center</option>
+                  <option value="right" ${selectedLayer.textAlign === 'right' ? 'selected' : ''}>Right</option>
+                </select>
+              </div>
+            </div>
+            <div class="form-group">
+              <label>Width (${selectedLayer.widthPct || 60}%)</label>
+              <input type="range" min="15" max="100" step="1" data-layer-num="widthPct" value="${selectedLayer.widthPct || 60}" />
+            </div>
+          ` : selectedLayer.kind === 'text' ? `
             <div class="form-group">
               <label>Text Content</label>
               <textarea rows="2" data-layer-bind="text">${escAttr(selectedLayer.text || '')}</textarea>
@@ -1576,6 +1630,42 @@ inspectorBodyEl.addEventListener('click', (e) => {
         rotation: 0
       });
     }
+    return;
+  }
+  if (e.target.id === 'btn-add-content-area') {
+    const page = store.getActivePage();
+    store.addLayerToActivePage({
+      kind: 'content',
+      text: 'New shayari or content block...\nSecond line here.',
+      x: 50,
+      y: 72,
+      widthPct: 65,
+      fontSizePt: page?.bodySizePt ?? store.state.book.typography.bodySizePt,
+      textAlign: page?.textAlign || 'center',
+      opacity: 1
+    });
+    activeTab = 'vectors';
+    document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === 'vectors'));
+    renderInspector();
+    return;
+  }
+  if (e.target.id === 'btn-copy-content-area') {
+    const page = store.getActivePage();
+    if (!page) return;
+    store.addLayerToActivePage({
+      kind: 'content',
+      text: page.body || 'Copied content...',
+      x: 50,
+      y: 75,
+      widthPct: typeof page.poemWidthPct === 'number' ? page.poemWidthPct : 65,
+      fontSizePt: page.bodySizePt ?? store.state.book.typography.bodySizePt,
+      fontId: page.bodyFont || '',
+      textAlign: page.textAlign || 'center',
+      opacity: 1
+    });
+    activeTab = 'vectors';
+    document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === 'vectors'));
+    renderInspector();
     return;
   }
   if (e.target.id === 'btn-add-text-layer') {

@@ -1,4 +1,4 @@
-import { THEMES, TRIM_SIZES, LANGUAGES, SAMPLE_PAGES } from './data/presets.js?v=56';
+import { THEMES, TRIM_SIZES, LANGUAGES, SAMPLE_PAGES } from './data/presets.js?v=57';
 
 const STORAGE_KEY = 'sukhan_bookmaker_v1';
 
@@ -17,6 +17,7 @@ export function createPage(overrides = {}, bookDefaults = {}) {
     body: '',
     translation: '',
     dir: 'ltr',
+    titleAlign: 'center',
     textAlign: 'center',
     verticalAlign: 'center',
     topDivider: 'none',
@@ -324,6 +325,7 @@ class Store {
     const curr = this.getActivePage();
     if (!curr) return;
     this.state.pages.forEach(p => {
+      p.titleAlign = curr.titleAlign;
       p.textAlign = curr.textAlign;
       p.verticalAlign = curr.verticalAlign;
       p.titleFont = curr.titleFont;
