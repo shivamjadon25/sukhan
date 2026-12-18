@@ -940,9 +940,8 @@ textarea {
 
 .block-move-pill {
   position: absolute;
-  top: -18px;
-  left: 50%;
-  transform: translateX(-50%);
+  top: -12px;
+  right: 0;
   background: #18181b;
   color: #ffffff;
   font-size: 9.5px;
@@ -950,11 +949,12 @@ textarea {
   padding: 2px 8px;
   border-radius: 10px;
   cursor: grab;
-  opacity: 0.55;
+  opacity: 0.7;
   transition: opacity 0.15s;
-  z-index: 25;
+  z-index: 30;
   white-space: nowrap;
   user-select: none;
+  pointer-events: auto;
 }
 
 .movable-block.interactive-block:hover > .block-move-pill {

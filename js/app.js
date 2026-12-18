@@ -1,12 +1,14 @@
-import { TRIM_SIZES, THEMES, FONTS, PAGE_TYPES, LANGUAGES, getFontsForLanguage } from './data/presets.js?v=52';
-import { LINE_DIVIDERS, VECTOR_ARTS, PAGE_BORDERS, WATERMARK_VECTORS } from './data/vectors.js?v=52';
-import { store } from './state.js?v=52';
-import { renderPageHTML } from './renderer.js?v=52';
+import { TRIM_SIZES, THEMES, FONTS, PAGE_TYPES, LANGUAGES, getFontsForLanguage } from './data/presets.js?v=56';
+import { LINE_DIVIDERS, VECTOR_ARTS, PAGE_BORDERS, WATERMARK_VECTORS } from './data/vectors.js?v=56';
+import { store } from './state.js?v=56';
+import { renderPageHTML } from './renderer.js?v=56';
 
 let activeTab = 'content';
 let suppressInspectorRender = false;
 let lastScrolledPageIdx = -1;
 let lastBodySelection = { start: 0, end: 0 };
+let editingBlockField = null; // 'title' | 'subtitle' | 'body' | 'poet' | null
+let interactionMode = 'move'; // 'move' | 'text'
 
 function renderFontPicker(pickerId, selectedId, langId, placeholder = 'Theme Default') {
   const fonts = getFontsForLanguage(langId);
@@ -60,6 +62,20 @@ function escAttr(str = '') {
 // =========================================================
 // RENDER ALL
 // =========================================================
+function setInteractionMode(mode) {
+  if (interactionMode === 'text' && mode === 'move') {
+    syncAllEditablesOnActivePage();
+  }
+  interactionMode = mode;
+  editingBlockField = mode === 'text' ? 'all' : null;
+  document.querySelectorAll('[data-mode-btn]').forEach(b => b.classList.toggle('active', b.dataset.modeBtn === mode));
+  renderCanvas();
+}
+
+document.querySelectorAll('[data-mode-btn]').forEach(btn => {
+  btn.addEventListener('click', () => setInteractionMode(btn.dataset.modeBtn));
+});
+
 function renderAll() {
   const state = store.state;
   const theme = store.getTheme();
@@ -140,6 +156,7 @@ pagesListEl.addEventListener('click', (e) => {
   const card = e.target.closest('.page-card');
   if (card) {
     syncAllEditablesOnActivePage();
+    editingBlockField = null;
     store.setActivePage(Number(card.dataset.idx));
   }
 });
@@ -238,7 +255,7 @@ function applyAutoPoemWidth(containerEl) {
 function renderCanvas() {
   const state = store.state;
   const trim = store.getTrimSize();
-  const opts = { trimSize: trim, interactive: true, selectedLayerId: state.selectedLayerId };
+  const opts = { trimSize: trim, interactive: true, selectedLayerId: state.selectedLayerId, editingField: editingBlockField };
 
   canvasViewportEl.className = 'canvas-viewport';
   canvasViewportEl.style.transform = `scale(${state.zoom})`;
@@ -350,7 +367,12 @@ canvasViewportEl.addEventListener('mousedown', (e) => {
     return;
   }
 
-  const moveHandle = e.target.closest('[data-move-handle]') || (!e.target.closest('[contenteditable="true"]') && e.target.closest('[data-move-block]'));
+  // In Select Text mode, never intercept mouse inside text
+  if (interactionMode === 'text' && e.target.closest('[contenteditable="true"]')) {
+    return;
+  }
+
+  const moveHandle = e.target.closest('[data-move-handle]') || (interactionMode === 'move' ? e.target.closest('[data-move-block]') : null);
   if (moveHandle) {
     e.preventDefault();
     e.stopPropagation();
@@ -392,6 +414,7 @@ canvasViewportEl.addEventListener('mousedown', (e) => {
     const idx = Number(wrapper.dataset.pageIdx);
     if (idx !== store.state.activePageIndex) {
       syncAllEditablesOnActivePage();
+      editingBlockField = null;
       store.setActivePage(idx);
       return;
     }
@@ -544,6 +567,13 @@ function capturePageSelection() {
     positionFloatingEditorBar(range);
   }
 }
+
+canvasViewportEl.addEventListener('dblclick', (e) => {
+  const target = e.target.closest('[data-dbl-edit]');
+  if (!target) return;
+  if (target.dataset.dblEdit === 'body' && store.getActivePage()?.type === 'toc') return;
+  setInteractionMode('text');
+});
 
 canvasViewportEl.addEventListener('mouseup', capturePageSelection);
 canvasViewportEl.addEventListener('keyup', capturePageSelection);

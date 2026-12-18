@@ -1,5 +1,5 @@
-import { FONTS, THEMES } from './data/presets.js?v=52';
-import { LINE_DIVIDERS, VECTOR_ARTS, WATERMARK_VECTORS, renderBorderSVG } from './data/vectors.js?v=52';
+import { FONTS, THEMES } from './data/presets.js?v=56';
+import { LINE_DIVIDERS, VECTOR_ARTS, WATERMARK_VECTORS, renderBorderSVG } from './data/vectors.js?v=56';
 
 function esc(str = '') {
   return String(str)
@@ -152,7 +152,7 @@ function renderTOC(page, pages, book, accentColor) {
 }
 
 export function renderPageHTML(page, pageIndex, state, options = {}) {
-  const { interactive = false, selectedLayerId = null, isPrint = false } = options;
+  const { interactive = false, selectedLayerId = null, isPrint = false, editingField = null } = options;
   const book = state.book;
   const theme = THEMES.find(t => t.id === book.themeId) || THEMES[0];
 
@@ -309,8 +309,8 @@ export function renderPageHTML(page, pageIndex, state, options = {}) {
                style="transform:translate(${titleX}mm, ${titleY}mm);">
             ${interactive ? '<div class="block-move-pill" data-move-handle="title" title="Drag to move Title">⋮⋮ Move Title</div>' : ''}
             ${topDividerObj && topDividerObj.svg ? `<div class="ornament-divider top-divider" style="color:${accentColor};">${topDividerObj.svg}</div>` : ''}
-            ${page.subtitle ? `<div class="piece-subtitle" ${interactive ? 'contenteditable="true" data-editable="subtitle"' : ''} style="color:${accentColor};font-family:${bodyFont};">${sanitizeInlineHTML(page.subtitle)}</div>` : ''}
-            ${page.title ? `<h1 class="piece-title" ${interactive ? 'contenteditable="true" data-editable="title"' : ''} style="font-family:${titleFont};font-size:${titleSize}pt;color:${textColor};">${sanitizeInlineHTML(page.title)}</h1>` : ''}
+            ${page.subtitle ? `<div class="piece-subtitle" ${interactive && (editingField === 'all' || editingField === 'subtitle') ? 'contenteditable="true" data-editable="subtitle"' : ''} data-dbl-edit="subtitle" style="color:${accentColor};font-family:${bodyFont};">${sanitizeInlineHTML(page.subtitle)}</div>` : ''}
+            ${page.title ? `<h1 class="piece-title" ${interactive && (editingField === 'all' || editingField === 'title') ? 'contenteditable="true" data-editable="title"' : ''} data-dbl-edit="title" style="font-family:${titleFont};font-size:${titleSize}pt;color:${textColor};">${sanitizeInlineHTML(page.title)}</h1>` : ''}
             ${titleDividerObj && titleDividerObj.svg ? `<div class="ornament-divider title-divider" style="color:${accentColor};">${titleDividerObj.svg}</div>` : ''}
           </div>
 
@@ -320,9 +320,9 @@ export function renderPageHTML(page, pageIndex, state, options = {}) {
             ${interactive ? '<div class="block-move-pill" data-move-handle="body" title="Drag to move Content">⋮⋮ Move Content</div>' : ''}
             ${page.type === 'cover' && bottomDividerObj && bottomDividerObj.svg ? `<div class="ornament-divider" style="color:${accentColor};margin:10pt auto;">${bottomDividerObj.svg}</div>` : ''}
 
-            ${bodyContentHTML ? `<div class="piece-body ${page.equalWidthShers ? 'equal-shers' : ''}" ${interactive && page.type !== 'toc' ? 'contenteditable="true" data-editable="body"' : ''} data-auto-width="${poemWidth === 'auto' ? 'true' : 'false'}" style="font-family:${bodyFont};font-size:${bodySize}pt;line-height:${lineHeight};letter-spacing:${letterSpacing}px;word-spacing:${wordSpacing}px;text-align:${page.textAlign || 'center'};${widthCss}max-width:100%;padding-left:${indentL}mm;padding-right:${indentR}mm;box-sizing:border-box;${bodyBlockMargins}">${bodyContentHTML}${interactive ? '<div class="poem-width-handle poem-width-handle-r" contenteditable="false" data-poem-resize="right" title="Drag to change poem width"></div><div class="poem-width-handle poem-width-handle-l" contenteditable="false" data-poem-resize="left" title="Drag to change poem width"></div>' : ''}</div>` : ''}
+            ${bodyContentHTML ? `<div class="piece-body ${page.equalWidthShers ? 'equal-shers' : ''}" ${interactive && (editingField === 'all' || editingField === 'body') && page.type !== 'toc' ? 'contenteditable="true" data-editable="body"' : ''} data-dbl-edit="body" data-auto-width="${poemWidth === 'auto' ? 'true' : 'false'}" style="font-family:${bodyFont};font-size:${bodySize}pt;line-height:${lineHeight};letter-spacing:${letterSpacing}px;word-spacing:${wordSpacing}px;text-align:${page.textAlign || 'center'};${widthCss}max-width:100%;padding-left:${indentL}mm;padding-right:${indentR}mm;box-sizing:border-box;${bodyBlockMargins}">${bodyContentHTML}${interactive ? '<div class="poem-width-handle poem-width-handle-r" contenteditable="false" data-poem-resize="right" title="Drag to change poem width"></div><div class="poem-width-handle poem-width-handle-l" contenteditable="false" data-poem-resize="left" title="Drag to change poem width"></div>' : ''}</div>` : ''}
 
-            ${page.poet ? `<div class="piece-poet" ${interactive ? 'contenteditable="true" data-editable="poet"' : ''} style="color:${accentColor};font-family:${titleFont};">${sanitizeInlineHTML(page.poet)}</div>` : ''}
+            ${page.poet ? `<div class="piece-poet" ${interactive && (editingField === 'all' || editingField === 'poet') ? 'contenteditable="true" data-editable="poet"' : ''} data-dbl-edit="poet" style="color:${accentColor};font-family:${titleFont};">${sanitizeInlineHTML(page.poet)}</div>` : ''}
 
             ${page.type !== 'cover' && bottomDividerObj && bottomDividerObj.svg ? `<div class="ornament-divider bottom-divider" style="color:${accentColor};">${bottomDividerObj.svg}</div>` : ''}
 
