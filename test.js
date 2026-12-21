@@ -15,6 +15,9 @@ const stateSrc = loadFile('js/state.js')
 const rendererSrc = loadFile('js/renderer.js')
   .replace(/^\s*import\s+[\s\S]*?from\s+['"][^'"]+['"];?/gm, '')
   .replace(/^\s*export\s+/gm, '');
+const docExportSrc = loadFile('js/docExport.js')
+  .replace(/^\s*import\s+[\s\S]*?from\s+['"][^'"]+['"];?/gm, '')
+  .replace(/^\s*export\s+/gm, '');
 
 const localStorage = {
   _data: {},
@@ -24,11 +27,11 @@ const localStorage = {
 
 const ctx = { localStorage, console };
 vm.runInNewContext(
-  presetsSrc + '\n' + vectorsSrc + '\n' + stateSrc + '\n' + rendererSrc + '\nthis.exports = { store, renderPageHTML, THEMES, TRIM_SIZES, LANGUAGES, FONTS, getFontsForLanguage, PAGE_TYPES, LINE_DIVIDERS, PAGE_BORDERS, WATERMARK_VECTORS };',
+  presetsSrc + '\n' + vectorsSrc + '\n' + stateSrc + '\n' + rendererSrc + '\n' + docExportSrc + '\nthis.exports = { store, renderPageHTML, buildWordDocHTML, THEMES, TRIM_SIZES, LANGUAGES, FONTS, getFontsForLanguage, PAGE_TYPES, LINE_DIVIDERS, PAGE_BORDERS, WATERMARK_VECTORS, ALL_VECTORS };',
   ctx
 );
 
-const { store, renderPageHTML, THEMES, TRIM_SIZES, LANGUAGES, FONTS, getFontsForLanguage, PAGE_TYPES, LINE_DIVIDERS, PAGE_BORDERS, WATERMARK_VECTORS } = ctx.exports;
+const { store, renderPageHTML, buildWordDocHTML, THEMES, TRIM_SIZES, LANGUAGES, FONTS, getFontsForLanguage, PAGE_TYPES, LINE_DIVIDERS, PAGE_BORDERS, WATERMARK_VECTORS, ALL_VECTORS } = ctx.exports;
 
 let passed = 0;
 function test(name, fn) {
@@ -241,6 +244,65 @@ test('Hindi font prioritization and per-selection inline formatting', () => {
   assert(htmlAfterSwitch.includes('<span style="font-size:18pt;color:#a00;">Colored</span>'));
   assert(htmlAfterSwitch.includes('text-decoration-line: underline;'));
   assert(htmlAfterSwitch.includes("font-family: 'Rozha One', serif;"));
+});
+
+test('Word DOC export generates valid Word HTML with pages, TOC, RTL, and layers', () => {
+  store.applyLanguage('urdu');
+  store.setActivePage(2);
+  store.updateActivePage({ tocCustomMode: false, tocStartEntry: 1, tocMaxEntries: 0 });
+  store.setActivePage(3);
+  store.updateActivePage({
+    title: 'Yaad',
+    subtitle: 'Ghazal',
+    body: 'First line\nSecond line\n\nThird line',
+    poet: '— Ghalib',
+    translation: 'Memory of you',
+    layers: [
+      { id: 'l1', kind: 'text', text: 'Custom Note', fontSizePt: 10 },
+      { id: 'l2', kind: 'png', src: 'data:image/png;base64,AAAA', name: 'ornament.png' }
+    ]
+  });
+
+  const docHtml = buildWordDocHTML(store.state, store.getTrimSize());
+  assert(docHtml.includes('urn:schemas-microsoft-com:office:word'));
+  assert(docHtml.includes('@page WordSection1'));
+  assert(docHtml.includes('page-break-before:always'));
+  assert(docHtml.includes('dir="rtl"'));
+  assert(docHtml.includes('Yaad'));
+  assert(docHtml.includes('First line<br />Second line'));
+  assert(docHtml.includes('— Ghalib'));
+  assert(docHtml.includes('Memory of you'));
+  assert(docHtml.includes('Custom Note'));
+  assert(docHtml.includes('data:image/png;base64,AAAA'));
+  assert(docHtml.includes('<table'));
+
+  // Verify index.html wires the Export DOC button
+  const indexHtml = loadFile('index.html');
+  assert(indexHtml.includes('id="btn-export-doc"'));
+  const appJs = loadFile('js/app.js');
+  assert(appJs.includes('btn-export-doc'));
+  assert(appJs.includes('downloadWordDoc'));
+});
+
+test('Unified ALL_VECTORS, duplicate vectors, visibility toggle, and unlimited stanzaGapPt', () => {
+  assert(ALL_VECTORS.some(v => v.category === 'art' && v.id === 'art-rose'));
+  assert(ALL_VECTORS.some(v => v.category === 'divider' && v.id === 'mughal-flourish'));
+  assert(ALL_VECTORS.some(v => v.category === 'watermark' && v.id === 'mandala-corner'));
+
+  store.setActivePage(3);
+  store.updateActivePage({ layers: [], stanzaGapPt: 120 });
+  const l1 = store.addLayerToActivePage({ kind: 'vector', vectorId: 'art-rose', x: 50, y: 15, widthPct: 40, color: '#112233', visible: true });
+  const l2 = store.addLayerToActivePage({ kind: 'vector', vectorId: 'art-rose', x: 50, y: 85, widthPct: 25, visible: false });
+  assert.notStrictEqual(l1.id, l2.id);
+
+  const html = renderPageHTML(store.getActivePage(), 3, store.state, { trimSize: store.getTrimSize() });
+  assert(html.includes('margin-bottom:120pt'));
+  assert(html.includes(`data-layer-id="${l1.id}"`));
+  assert(!html.includes(`data-layer-id="${l2.id}"`));
+  assert(html.includes('color:#112233'));
+
+  const appSrc = loadFile('js/app.js');
+  assert(!appSrc.includes('data-step-prop="stanzaGapPt" data-step="2" data-min="0" data-max="40"'));
 });
 
 console.log(`\nALL ${passed} TESTS PASSED`);

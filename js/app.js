@@ -1,7 +1,8 @@
 import { TRIM_SIZES, THEMES, FONTS, PAGE_TYPES, LANGUAGES, getFontsForLanguage } from './data/presets.js?v=58';
-import { LINE_DIVIDERS, VECTOR_ARTS, PAGE_BORDERS, WATERMARK_VECTORS } from './data/vectors.js?v=58';
+import { PAGE_BORDERS, ALL_VECTORS } from './data/vectors.js?v=58';
 import { store } from './state.js?v=58';
 import { renderPageHTML } from './renderer.js?v=58';
+import { downloadWordDoc } from './docExport.js?v=58';
 
 let activeTab = 'content';
 let suppressInspectorRender = false;
@@ -9,6 +10,46 @@ let lastScrolledPageIdx = -1;
 let lastBodySelection = { start: 0, end: 0 };
 let editingBlockField = null; // 'title' | 'subtitle' | 'body' | 'poet' | null
 let interactionMode = 'move'; // 'move' | 'text'
+let vectorCategoryFilter = 'all';
+const pickedVectorIds = new Set();
+const multiSelectedLayerIds = new Set();
+
+function getLayerLabel(layer) {
+  if (!layer) return 'Layer';
+  if (layer.kind === 'png') return layer.name || 'Uploaded Image';
+  if (layer.kind === 'vector') {
+    const vec = ALL_VECTORS.find(v => v.id === layer.vectorId);
+    return vec ? vec.name : (layer.vectorId || 'Vector');
+  }
+  if (layer.kind === 'content') return `Content: ${(layer.text || '').slice(0, 18) || 'Block'}`;
+  if (layer.kind === 'text') return `Text: ${(layer.text || '').slice(0, 18) || 'Note'}`;
+  return 'Layer';
+}
+
+function addVectorLayerById(vecId) {
+  const vec = ALL_VECTORS.find(v => v.id === vecId);
+  const isDivider = vec?.category === 'divider';
+  const isWatermark = vec?.category === 'watermark';
+  store.addLayerToActivePage({
+    kind: 'vector',
+    vectorId: vecId,
+    x: 50,
+    y: isWatermark ? 50 : isDivider ? 28 : 24,
+    widthPct: isWatermark ? 60 : isDivider ? 45 : 26,
+    opacity: isWatermark ? 0.12 : 0.9,
+    visible: true
+  });
+}
+
+function duplicateLayerById(layerId) {
+  const layer = (store.getActivePage()?.layers || []).find(l => l.id === layerId);
+  if (!layer) return;
+  const copy = JSON.parse(JSON.stringify(layer));
+  delete copy.id;
+  copy.x = Math.min(95, (Number(copy.x) || 50) + 4);
+  copy.y = Math.min(95, (Number(copy.y) || 50) + 4);
+  store.addLayerToActivePage(copy);
+}
 
 function renderFontPicker(pickerId, selectedId, langId, placeholder = 'Theme Default') {
   const fonts = getFontsForLanguage(langId);
@@ -1023,9 +1064,9 @@ function renderInspector() {
           <div class="form-group">
             <label>Stanza Gap (pt)</label>
             <div class="stepper">
-              <button type="button" data-step-prop="stanzaGapPt" data-step="-2" data-min="0" data-max="40" data-curr="${stanzaGap}">−</button>
-              <input type="number" min="0" max="40" step="1" data-page-num="stanzaGapPt" value="${stanzaGap}" />
-              <button type="button" data-step-prop="stanzaGapPt" data-step="2" data-min="0" data-max="40" data-curr="${stanzaGap}">+</button>
+              <button type="button" data-step-prop="stanzaGapPt" data-step="-2" data-min="0" data-curr="${stanzaGap}">−</button>
+              <input type="number" min="0" step="1" data-page-num="stanzaGapPt" value="${stanzaGap}" />
+              <button type="button" data-step-prop="stanzaGapPt" data-step="2" data-min="0" data-curr="${stanzaGap}">+</button>
             </div>
           </div>
         </div>
@@ -1124,31 +1165,27 @@ function renderInspector() {
       </div>
     `;
   } else if (activeTab === 'vectors') {
-    const selectedLayer = (page.layers || []).find(l => l.id === state.selectedLayerId);
+    const layers = page.layers || [];
+    const selectedLayer = layers.find(l => l.id === state.selectedLayerId);
+    const activeLayerIds = new Set(layers.map(l => l.id));
+    for (const id of [...multiSelectedLayerIds]) {
+      if (!activeLayerIds.has(id)) multiSelectedLayerIds.delete(id);
+    }
+    const filteredVectors = vectorCategoryFilter === 'all'
+      ? ALL_VECTORS
+      : ALL_VECTORS.filter(v => v.category === vectorCategoryFilter);
+    const accentColor = page.customAccent || theme.accent;
 
     inspectorBodyEl.innerHTML = `
       <div class="section-card">
-        <div class="section-title">Add Vector Art Anywhere on Page</div>
-        <div style="font-size:11px;color:var(--ui-muted);">Click any design or art to place it anywhere on the page.</div>
-        <div class="vector-grid">
-          ${VECTOR_ARTS.map(v => `
-            <button class="vector-option" data-place-vector="${v.id}">
-              ${v.svg}
-              <span>${v.name}</span>
-            </button>
-          `).join('')}
-        </div>
-      </div>
-
-      <div class="section-card">
-        <div class="section-title">Upload Custom PNG / Image</div>
+        <div class="section-title">Upload Custom PNG / Vector Image</div>
         <label class="btn btn-secondary" style="justify-content:center;">
           Upload PNG / SVG / JPG
           <input id="input-upload-png" type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" hidden />
         </label>
         ${state.assets.length > 0 ? `
           <div class="form-group">
-            <label>Uploaded Assets (click to place on page)</label>
+            <label>Uploaded Assets (click to add to page)</label>
             <div class="asset-grid">
               ${state.assets.map(a => `
                 <div class="asset-thumb" data-place-asset="${a.id}" title="Click to add to current page">
@@ -1158,12 +1195,84 @@ function renderInspector() {
               `).join('')}
             </div>
           </div>
-        ` : '<span style="font-size:11.5px;color:var(--ui-muted);">Upload any transparent PNG motif, seal, flower, or illustration to place &amp; resize anywhere on the page.</span>'}
+        ` : '<span style="font-size:11px;color:var(--ui-muted);">Upload any PNG, SVG, or JPG to place &amp; customize anywhere on the page.</span>'}
       </div>
+
+      <div class="section-card">
+        <div class="section-title">Vector Library (${filteredVectors.length})</div>
+        <div style="font-size:11px;color:var(--ui-muted);">Click any vector to add it (click again to add duplicates), or check multiple to add together. Move anywhere: top, below title, bottom, or watermark.</div>
+        <div class="vector-filter-bar">
+          <button type="button" class="vector-filter-btn ${vectorCategoryFilter === 'all' ? 'active' : ''}" data-vec-filter="all">All</button>
+          <button type="button" class="vector-filter-btn ${vectorCategoryFilter === 'art' ? 'active' : ''}" data-vec-filter="art">Art &amp; Motifs</button>
+          <button type="button" class="vector-filter-btn ${vectorCategoryFilter === 'divider' ? 'active' : ''}" data-vec-filter="divider">Dividers</button>
+          <button type="button" class="vector-filter-btn ${vectorCategoryFilter === 'watermark' ? 'active' : ''}" data-vec-filter="watermark">Watermarks</button>
+        </div>
+        ${pickedVectorIds.size > 0 ? `
+          <div class="form-grid" style="margin-top:4px;">
+            <button type="button" class="btn btn-primary btn-xs" id="btn-add-picked-vectors">+ Add Selected (${pickedVectorIds.size})</button>
+            <button type="button" class="btn btn-ghost btn-xs" id="btn-clear-picked-vectors">Clear Selection</button>
+          </div>
+        ` : ''}
+        <div class="vector-grid">
+          ${filteredVectors.map(v => `
+            <div class="vector-option" data-place-vector="${v.id}" title="Click to add ${escAttr(v.name)} to page">
+              <input type="checkbox" class="vec-pick-box" data-vec-pick="${v.id}" ${pickedVectorIds.has(v.id) ? 'checked' : ''} title="Select for batch add" />
+              ${v.svg}
+              <span>${v.name}</span>
+            </div>
+          `).join('')}
+        </div>
+      </div>
+
+      ${layers.length > 0 ? `
+        <div class="section-card">
+          <div class="section-title">Vectors &amp; Layers on Page (${layers.length})</div>
+          <div class="layer-list">
+            ${layers.map(l => `
+              <div class="layer-row ${l.id === state.selectedLayerId ? 'active' : ''} ${l.visible === false ? 'is-hidden' : ''}" data-select-layer="${l.id}">
+                <input type="checkbox" data-layer-multi="${l.id}" ${multiSelectedLayerIds.has(l.id) ? 'checked' : ''} title="Multi-select layer" />
+                <span class="layer-row-name">${escAttr(getLayerLabel(l))}</span>
+                <div class="layer-row-actions">
+                  <button type="button" class="btn btn-ghost btn-xs" data-toggle-layer-vis="${l.id}" title="${l.visible === false ? 'Show' : 'Hide'}">${l.visible === false ? 'Hidden' : 'Visible'}</button>
+                  <button type="button" class="btn btn-ghost btn-xs" data-dup-layer="${l.id}" title="Duplicate">⧉</button>
+                  <button type="button" class="btn btn-danger btn-xs" data-del-layer="${l.id}" title="Delete">✕</button>
+                </div>
+              </div>
+            `).join('')}
+          </div>
+          ${multiSelectedLayerIds.size > 1 ? `
+            <div style="margin-top:8px;padding-top:8px;border-top:1px solid var(--ui-border);display:flex;flex-direction:column;gap:6px;">
+              <div style="font-size:11px;font-weight:600;color:var(--ui-muted);">Bulk Edit (${multiSelectedLayerIds.size} selected)</div>
+              <div class="form-grid">
+                <button type="button" class="btn btn-secondary btn-xs" id="btn-bulk-show">Show All</button>
+                <button type="button" class="btn btn-secondary btn-xs" id="btn-bulk-hide">Hide All</button>
+              </div>
+              <div class="form-grid">
+                <div class="form-group">
+                  <label>Set Size %</label>
+                  <input type="number" id="inp-bulk-size" min="5" max="150" value="35" />
+                </div>
+                <div class="form-group">
+                  <label>Set Opacity (0.05-1)</label>
+                  <input type="number" id="inp-bulk-opacity" min="0.05" max="1" step="0.05" value="0.9" />
+                </div>
+              </div>
+              <div class="form-grid">
+                <button type="button" class="btn btn-secondary btn-xs" id="btn-bulk-apply">Apply Size &amp; Opacity</button>
+                <button type="button" class="btn btn-danger btn-xs" id="btn-bulk-delete">Delete Selected</button>
+              </div>
+            </div>
+          ` : ''}
+        </div>
+      ` : ''}
 
       ${selectedLayer ? `
         <div class="section-card" style="border-color:#3b82f6;">
-          <div class="section-title" style="color:#60a5fa;">Selected ${selectedLayer.kind === 'content' ? 'Content Area' : 'Layer'} Controls</div>
+          <div class="section-title" style="color:#60a5fa;">Customize: ${escAttr(getLayerLabel(selectedLayer))}</div>
+          <label class="checkbox-row">
+            <input type="checkbox" data-layer-check="visible" ${selectedLayer.visible !== false ? 'checked' : ''} />
+            Visible on Page
+          </label>
           ${selectedLayer.kind === 'content' ? `
             <div class="form-group">
               <label>Content Text</label>
@@ -1203,7 +1312,7 @@ function renderInspector() {
           ` : `
             <div class="form-group">
               <label>Size / Width (${selectedLayer.widthPct || 30}%)</label>
-              <input type="range" min="5" max="100" step="1" data-layer-num="widthPct" value="${selectedLayer.widthPct || 30}" />
+              <input type="range" min="5" max="150" step="1" data-layer-num="widthPct" value="${selectedLayer.widthPct || 30}" />
             </div>
           `}
           <div class="form-grid">
@@ -1216,6 +1325,17 @@ function renderInspector() {
               <input type="range" min="-180" max="180" step="5" data-layer-num="rotation" value="${selectedLayer.rotation || 0}" />
             </div>
           </div>
+          ${selectedLayer.kind !== 'png' ? `
+            <div class="form-grid">
+              <div class="form-group">
+                <label>Color</label>
+                <input type="color" data-layer-bind="color" value="${selectedLayer.color || accentColor}" />
+              </div>
+              <div class="form-group" style="justify-content:flex-end;">
+                <button type="button" class="btn btn-ghost btn-xs" id="btn-reset-layer-color">Reset Color</button>
+              </div>
+            </div>
+          ` : ''}
           <div class="form-grid">
             <div class="form-group">
               <label>X Pos (${selectedLayer.x}%)</label>
@@ -1226,56 +1346,29 @@ function renderInspector() {
               <input type="number" min="0" max="100" data-layer-num="y" value="${selectedLayer.y}" />
             </div>
           </div>
+          <div class="form-group">
+            <label>Quick Placement</label>
+            <div class="btn-group-row btn-group-row-5">
+              <button type="button" data-layer-preset="top">Top</button>
+              <button type="button" data-layer-preset="below-title">Title</button>
+              <button type="button" data-layer-preset="center">Center</button>
+              <button type="button" data-layer-preset="bottom">Bottom</button>
+              <button type="button" data-layer-preset="watermark">Watermark</button>
+            </div>
+          </div>
           <div class="form-grid">
-            <button class="btn btn-secondary btn-xs" id="btn-center-layer">Center on Page</button>
-            <button class="btn btn-danger btn-xs" id="btn-delete-layer">Remove Layer</button>
+            <button type="button" class="btn btn-secondary btn-xs" id="btn-dup-selected-layer">Duplicate</button>
+            <button type="button" class="btn btn-danger btn-xs" id="btn-delete-layer">Remove Layer</button>
           </div>
         </div>
       ` : ''}
 
       <div class="section-card">
-        <div class="section-title">Below-Title Separator (Between Title &amp; Content)</div>
-        <div class="vector-grid">
-          ${LINE_DIVIDERS.map(v => `
-            <button class="vector-option ${page.titleDivider === v.id ? 'active' : ''}" data-set-title-divider="${v.id}">
-              ${v.svg || '<span style="font-size:11px;opacity:0.5;">—</span>'}
-              <span>${v.name}</span>
-            </button>
-          `).join('')}
-        </div>
-      </div>
-
-      <div class="section-card">
-        <div class="section-title">Top Ornament, Border &amp; Watermark</div>
+        <div class="section-title">Page Border Frame</div>
         <div class="form-group">
-          <label>Top Ornament (Above Title)</label>
-          <select data-page-bind="topDivider">
-            ${LINE_DIVIDERS.map(v => `<option value="${v.id}" ${page.topDivider === v.id ? 'selected' : ''}>${v.name}</option>`).join('')}
-          </select>
-        </div>
-        <div class="form-group">
-          <label>Page Border Frame</label>
           <select data-page-bind="border">
             ${PAGE_BORDERS.map(b => `<option value="${b.id}" ${page.border === b.id ? 'selected' : ''}>${b.name}</option>`).join('')}
           </select>
-        </div>
-        <div class="form-grid">
-          <div class="form-group">
-            <label>Watermark Vector</label>
-            <select data-page-bind="watermark">
-              ${WATERMARK_VECTORS.map(w => `<option value="${w.id}" ${page.watermark === w.id ? 'selected' : ''}>${w.name}</option>`).join('')}
-            </select>
-          </div>
-          <div class="form-group">
-            <label>Watermark Opacity</label>
-            <input type="range" min="0.02" max="0.35" step="0.01" data-page-num="watermarkOpacity" value="${page.watermarkOpacity ?? 0.08}" />
-          </div>
-        </div>
-        <div class="form-grid">
-          <select id="select-floating-vec">
-            ${VECTOR_ARTS.map(v => `<option value="${v.id}">${v.name}</option>`).join('')}
-          </select>
-          <button class="btn btn-secondary btn-xs" id="btn-add-floating-vec">+ Add Vector Art</button>
         </div>
       </div>
     `;
@@ -1584,8 +1677,8 @@ inspectorBodyEl.addEventListener('click', (e) => {
   if (stepBtn) {
     const prop = stepBtn.dataset.stepProp;
     const step = Number(stepBtn.dataset.step);
-    const min = Number(stepBtn.dataset.min);
-    const max = Number(stepBtn.dataset.max);
+    const min = stepBtn.dataset.min !== undefined && stepBtn.dataset.min !== '' ? Number(stepBtn.dataset.min) : -Infinity;
+    const max = stepBtn.dataset.max !== undefined && stepBtn.dataset.max !== '' ? Number(stepBtn.dataset.max) : Infinity;
     const curr = Number(stepBtn.dataset.curr);
     const next = Math.max(min, Math.min(max, +(curr + step).toFixed(2)));
     store.updateActivePage({ [prop]: next });
@@ -1609,16 +1702,67 @@ inspectorBodyEl.addEventListener('click', (e) => {
     store.updateActivePage(patch);
     return;
   }
+  const vecFilterBtn = e.target.closest('[data-vec-filter]');
+  if (vecFilterBtn) {
+    vectorCategoryFilter = vecFilterBtn.dataset.vecFilter;
+    renderInspector();
+    return;
+  }
+  const vecPickBox = e.target.closest('[data-vec-pick]');
+  if (vecPickBox) {
+    const id = vecPickBox.dataset.vecPick;
+    if (vecPickBox.checked) pickedVectorIds.add(id);
+    else pickedVectorIds.delete(id);
+    renderInspector();
+    return;
+  }
+  if (e.target.id === 'btn-add-picked-vectors') {
+    for (const vecId of pickedVectorIds) {
+      addVectorLayerById(vecId);
+    }
+    pickedVectorIds.clear();
+    return;
+  }
+  if (e.target.id === 'btn-clear-picked-vectors') {
+    pickedVectorIds.clear();
+    renderInspector();
+    return;
+  }
   const placeVecBtn = e.target.closest('[data-place-vector]');
   if (placeVecBtn) {
-    store.addLayerToActivePage({
-      kind: 'vector',
-      vectorId: placeVecBtn.dataset.placeVector,
-      x: 50,
-      y: 24,
-      widthPct: 24,
-      opacity: 0.9
-    });
+    addVectorLayerById(placeVecBtn.dataset.placeVector);
+    return;
+  }
+  const layerMultiBox = e.target.closest('[data-layer-multi]');
+  if (layerMultiBox) {
+    const id = layerMultiBox.dataset.layerMulti;
+    if (layerMultiBox.checked) multiSelectedLayerIds.add(id);
+    else multiSelectedLayerIds.delete(id);
+    renderInspector();
+    return;
+  }
+  const toggleVisBtn = e.target.closest('[data-toggle-layer-vis]');
+  if (toggleVisBtn) {
+    const id = toggleVisBtn.dataset.toggleLayerVis;
+    const layer = (store.getActivePage()?.layers || []).find(l => l.id === id);
+    if (layer) store.updateLayer(id, { visible: layer.visible === false });
+    return;
+  }
+  const dupLayerBtn = e.target.closest('[data-dup-layer]');
+  if (dupLayerBtn) {
+    duplicateLayerById(dupLayerBtn.dataset.dupLayer);
+    return;
+  }
+  const delLayerBtn = e.target.closest('[data-del-layer]');
+  if (delLayerBtn) {
+    const id = delLayerBtn.dataset.delLayer;
+    multiSelectedLayerIds.delete(id);
+    store.deleteLayer(id);
+    return;
+  }
+  const selectLayerRow = e.target.closest('[data-select-layer]');
+  if (selectLayerRow) {
+    store.selectLayer(selectLayerRow.dataset.selectLayer);
     return;
   }
   const titleDivBtn = e.target.closest('[data-set-title-divider]');
@@ -1780,11 +1924,52 @@ inspectorBodyEl.addEventListener('click', (e) => {
     store.addPage(copy);
     return;
   }
+  if (e.target.id === 'btn-bulk-show' || e.target.id === 'btn-bulk-hide') {
+    const visible = e.target.id === 'btn-bulk-show';
+    for (const id of multiSelectedLayerIds) {
+      store.updateLayer(id, { visible });
+    }
+    return;
+  }
+  if (e.target.id === 'btn-bulk-apply') {
+    const widthPct = Math.max(5, Math.min(150, Number(document.getElementById('inp-bulk-size')?.value) || 35));
+    const opacity = Math.max(0.05, Math.min(1, Number(document.getElementById('inp-bulk-opacity')?.value) || 0.9));
+    for (const id of multiSelectedLayerIds) {
+      store.updateLayer(id, { widthPct, opacity });
+    }
+    return;
+  }
+  if (e.target.id === 'btn-bulk-delete') {
+    for (const id of [...multiSelectedLayerIds]) {
+      store.deleteLayer(id);
+    }
+    multiSelectedLayerIds.clear();
+    return;
+  }
+  const presetBtn = e.target.closest('[data-layer-preset]');
+  if (presetBtn && store.state.selectedLayerId) {
+    const mode = presetBtn.dataset.layerPreset;
+    if (mode === 'top') store.updateLayer(store.state.selectedLayerId, { x: 50, y: 12 });
+    else if (mode === 'below-title') store.updateLayer(store.state.selectedLayerId, { x: 50, y: 28 });
+    else if (mode === 'center') store.updateLayer(store.state.selectedLayerId, { x: 50, y: 50 });
+    else if (mode === 'bottom') store.updateLayer(store.state.selectedLayerId, { x: 50, y: 86 });
+    else if (mode === 'watermark') store.updateLayer(store.state.selectedLayerId, { x: 50, y: 50, widthPct: 65, opacity: 0.12 });
+    return;
+  }
+  if (e.target.id === 'btn-reset-layer-color' && store.state.selectedLayerId) {
+    store.updateLayer(store.state.selectedLayerId, { color: '' });
+    return;
+  }
+  if (e.target.id === 'btn-dup-selected-layer' && store.state.selectedLayerId) {
+    duplicateLayerById(store.state.selectedLayerId);
+    return;
+  }
   if (e.target.id === 'btn-center-layer' && store.state.selectedLayerId) {
     store.updateLayer(store.state.selectedLayerId, { x: 50, y: 50 });
     return;
   }
   if (e.target.id === 'btn-delete-layer' && store.state.selectedLayerId) {
+    multiSelectedLayerIds.delete(store.state.selectedLayerId);
     store.deleteLayer(store.state.selectedLayerId);
     return;
   }
@@ -2026,6 +2211,11 @@ document.getElementById('btn-finish-setup').addEventListener('click', () => {
 // =========================================================
 const printModal = document.getElementById('modal-print');
 const printModalBody = document.getElementById('print-modal-body');
+
+document.getElementById('btn-export-doc').addEventListener('click', () => {
+  syncAllEditablesOnActivePage();
+  downloadWordDoc(store.state, store.getTrimSize());
+});
 
 document.getElementById('btn-export-pdf').addEventListener('click', () => {
   const trim = store.getTrimSize();

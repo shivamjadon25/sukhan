@@ -1,7 +1,7 @@
 import { FONTS, THEMES } from './data/presets.js?v=58';
 import { LINE_DIVIDERS, VECTOR_ARTS, WATERMARK_VECTORS, renderBorderSVG } from './data/vectors.js?v=58';
 
-function esc(str = '') {
+export function esc(str = '') {
   return String(str)
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
@@ -10,7 +10,7 @@ function esc(str = '') {
 }
 
 // Allow safe inline formatting spans/tags (<span style="...">, <font>, <b>, <i>, <u>) while escaping everything else
-function sanitizeInlineHTML(str = '') {
+export function sanitizeInlineHTML(str = '') {
   const tokens = [];
   let idx = 0;
   const safeReplaced = String(str).replace(/<(\/?)(span|font|b|i|u|strong|em)([^>]*)>/gi, (full, slash, tag, attrs) => {
@@ -51,12 +51,12 @@ function sanitizeInlineHTML(str = '') {
   return escaped;
 }
 
-function getFontCss(fontId) {
+export function getFontCss(fontId) {
   const f = FONTS.find(item => item.id === fontId);
   return (f ? f.css : FONTS[0].css).replace(/"/g, "'");
 }
 
-function formatPageNumber(num, format) {
+export function formatPageNumber(num, format) {
   if (format === 'padded') return String(num).padStart(2, '0');
   if (format === 'dashed') return `— ${num} —`;
   if (format === 'roman') {
@@ -244,6 +244,7 @@ export function renderPageHTML(page, pageIndex, state, options = {}) {
 
   // Freeform layers (PNGs, extra vectors, custom text blocks)
   const layersHTML = (page.layers || []).map(layer => {
+    if (layer.visible === false) return '';
     const isSelected = interactive && layer.id === selectedLayerId;
     const style = `left:${layer.x}%;top:${layer.y}%;opacity:${layer.opacity ?? 1};transform:translate(-50%,-50%) rotate(${layer.rotation || 0}deg);`;
     const cls = `page-layer ${isSelected ? 'selected' : ''} ${interactive ? 'interactive-layer' : ''}`;

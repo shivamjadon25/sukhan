@@ -421,3 +421,9 @@ export const WATERMARK_VECTORS = [
     </svg>`
   }
 ];
+
+export const ALL_VECTORS = [
+  ...VECTOR_ARTS.map(v => ({ ...v, category: 'art' })),
+  ...LINE_DIVIDERS.filter(v => v.id !== 'none').map(v => ({ ...v, category: 'divider' })),
+  ...WATERMARK_VECTORS.filter(v => v.id !== 'none').map(v => ({ ...v, category: 'watermark' }))
+];
