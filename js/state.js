@@ -321,6 +321,101 @@ class Store {
     this.notify();
   }
 
+  moveLayerToPage(fromPageIdx, layerId, toPageIdx, coords = {}) {
+    const fromPage = this.state.pages[fromPageIdx];
+    const toPage = this.state.pages[toPageIdx];
+    if (!fromPage || !toPage || fromPageIdx === toPageIdx || !fromPage.layers) return null;
+    const idx = fromPage.layers.findIndex(l => l.id === layerId);
+    if (idx === -1) return null;
+    const [layer] = fromPage.layers.splice(idx, 1);
+    layer.x = Math.max(0, Math.min(100, Number(coords.x ?? 50)));
+    layer.y = Math.max(0, Math.min(100, Number(coords.y ?? 50)));
+    if (!toPage.layers) toPage.layers = [];
+    toPage.layers.push(layer);
+    this.state.activePageIndex = toPageIdx;
+    this.state.selectedLayerId = layer.id;
+    this.notify();
+    return layer;
+  }
+
+  moveBlockToPage(fromPageIdx, blockType, toPageIdx, coords = {}) {
+    const fromPage = this.state.pages[fromPageIdx];
+    const toPage = this.state.pages[toPageIdx];
+    if (!fromPage || !toPage || fromPageIdx === toPageIdx) return false;
+    const x = Math.max(0, Math.min(100, Number(coords.x ?? 50)));
+    const y = Math.max(0, Math.min(100, Number(coords.y ?? 50)));
+
+    if (blockType === 'title') {
+      if (!fromPage.title && !fromPage.subtitle) return false;
+      if (!toPage.title && !toPage.subtitle) {
+        toPage.title = fromPage.title;
+        toPage.subtitle = fromPage.subtitle;
+        toPage.titleOffsetX = 0;
+        toPage.titleOffsetY = 0;
+      } else {
+        if (!toPage.layers) toPage.layers = [];
+        const combined = [fromPage.subtitle, fromPage.title].filter(Boolean).join('\n');
+        const layer = {
+          id: uid('lyr'),
+          kind: 'text',
+          text: combined,
+          x,
+          y,
+          fontSizePt: fromPage.titleSizePt ?? this.state.book.typography.titleSizePt,
+          opacity: 1,
+          rotation: 0,
+          visible: true
+        };
+        toPage.layers.push(layer);
+        this.state.selectedLayerId = layer.id;
+      }
+      fromPage.title = '';
+      fromPage.subtitle = '';
+      fromPage.titleOffsetX = 0;
+      fromPage.titleOffsetY = 0;
+    } else if (blockType === 'body') {
+      if (!fromPage.body && !fromPage.poet && !fromPage.translation) return false;
+      if (!toPage.body && !toPage.poet && !toPage.translation) {
+        toPage.body = fromPage.body;
+        toPage.poet = fromPage.poet;
+        toPage.translation = fromPage.translation;
+        toPage.bodyOffsetX = 0;
+        toPage.bodyOffsetY = 0;
+      } else {
+        if (!toPage.layers) toPage.layers = [];
+        const combined = [fromPage.body, fromPage.poet].filter(Boolean).join('\n\n');
+        const layer = {
+          id: uid('lyr'),
+          kind: 'content',
+          text: combined,
+          x,
+          y,
+          widthPct: fromPage.poemWidthPct || 65,
+          fontSizePt: fromPage.bodySizePt ?? this.state.book.typography.bodySizePt,
+          lineHeight: fromPage.lineHeight ?? this.state.book.typography.lineHeight,
+          textAlign: fromPage.textAlign || 'center',
+          equalWidthShers: !!fromPage.equalWidthShers,
+          opacity: 1,
+          rotation: 0,
+          visible: true
+        };
+        toPage.layers.push(layer);
+        this.state.selectedLayerId = layer.id;
+      }
+      fromPage.body = '';
+      fromPage.poet = '';
+      fromPage.translation = '';
+      fromPage.bodyOffsetX = 0;
+      fromPage.bodyOffsetY = 0;
+    } else {
+      return false;
+    }
+
+    this.state.activePageIndex = toPageIdx;
+    this.notify();
+    return true;
+  }
+
   applyTypographyAndLayoutToAll() {
     const curr = this.getActivePage();
     if (!curr) return;

@@ -263,7 +263,7 @@ export function renderPageHTML(page, pageIndex, state, options = {}) {
       </div>`;
     }
     if (layer.kind === 'text') {
-      return `<div class="${cls} layer-text" data-layer-id="${layer.id}" style="${style}font-size:${layer.fontSizePt || 11}pt;font-family:${bodyFont};color:${layer.color || textColor};font-style:${layer.italic ? 'italic' : 'normal'};white-space:pre-wrap;text-align:center;min-width:60px;">
+      return `<div class="${cls} layer-text" data-layer-id="${layer.id}" ${interactive && editingField === 'all' ? `contenteditable="true" data-editable-layer="${layer.id}"` : ''} style="${style}font-size:${layer.fontSizePt || 11}pt;font-family:${bodyFont};color:${layer.color || textColor};font-style:${layer.italic ? 'italic' : 'normal'};white-space:pre-wrap;text-align:center;min-width:60px;">
         ${esc(layer.text || '')}
       </div>`;
     }

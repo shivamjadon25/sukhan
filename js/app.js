@@ -344,15 +344,45 @@ function renderCanvas() {
     canvasViewportEl.classList.add('grid-mode');
     canvasViewportEl.innerHTML = state.pages.map((p, i) => `
       <div class="page-wrapper-shadow clickable ${i === state.activePageIndex ? 'active-outline' : ''}" data-page-idx="${i}">
-        ${renderPageHTML(p, i, state, { ...opts, interactive: false })}
+        ${renderPageHTML(p, i, state, { ...opts, interactive: i === state.activePageIndex })}
       </div>
     `).join('');
   }
   applyAutoPoemWidth(canvasViewportEl);
 }
 
-// Click page in spread/grid to select; drag/resize layers on active page
+// Click page in spread/grid to select; drag/resize layers on active page & across pages
 let dragState = null;
+
+function clearDropTargets() {
+  document.querySelectorAll('.drop-target').forEach(el => el.classList.remove('drop-target'));
+}
+
+function findDropTarget(clientX, clientY) {
+  const wrappers = canvasViewportEl.querySelectorAll('.page-wrapper-shadow[data-page-idx]');
+  for (const w of wrappers) {
+    const r = w.getBoundingClientRect();
+    if (clientX >= r.left && clientX <= r.right && clientY >= r.top && clientY <= r.bottom) {
+      return { pageIdx: Number(w.dataset.pageIdx), el: w, rect: r, isSidebar: false };
+    }
+  }
+  const thumbs = pagesListEl.querySelectorAll('.page-thumb-card[data-idx]');
+  for (const t of thumbs) {
+    const r = t.getBoundingClientRect();
+    if (clientX >= r.left && clientX <= r.right && clientY >= r.top && clientY <= r.bottom) {
+      return { pageIdx: Number(t.dataset.idx), el: t, rect: r, isSidebar: true };
+    }
+  }
+  return null;
+}
+
+function updateDropTargetHighlight(clientX, clientY, sourcePageIdx) {
+  clearDropTargets();
+  const dropTarget = findDropTarget(clientX, clientY);
+  if (dropTarget && dropTarget.pageIdx !== sourcePageIdx) {
+    dropTarget.el.classList.add('drop-target');
+  }
+}
 
 canvasViewportEl.addEventListener('mousedown', (e) => {
   const poemResize = e.target.closest('[data-poem-resize]');
@@ -399,17 +429,25 @@ canvasViewportEl.addEventListener('mousedown', (e) => {
   }
 
   if (layerEl) {
-    e.preventDefault();
+    if (interactionMode === 'text' && e.target.closest('[contenteditable="true"]')) {
+      store.state.selectedLayerId = layerEl.dataset.layerId;
+      return;
+    }
     e.stopPropagation();
     const pageEl = layerEl.closest('.book-page');
     const rect = pageEl.getBoundingClientRect();
     const layerId = layerEl.dataset.layerId;
-    store.state.selectedLayerId = layerId;
     const layer = store.getActivePage()?.layers?.find(l => l.id === layerId);
     if (!layer) return;
+    const isTextLayer = layer.kind === 'text' || layer.kind === 'content';
+    if (!isTextLayer) e.preventDefault();
+    store.state.selectedLayerId = layerId;
     dragState = {
       mode: 'move',
       layerId,
+      editLayerId: isTextLayer ? layerId : null,
+      hasMoved: !isTextLayer,
+      sourcePageIdx: store.state.activePageIndex,
       startX: e.clientX,
       startY: e.clientY,
       pageWidth: rect.width,
@@ -417,8 +455,11 @@ canvasViewportEl.addEventListener('mousedown', (e) => {
       origX: layer.x,
       origY: layer.y
     };
-    renderCanvas();
-    renderInspector();
+    if (!isTextLayer) {
+      document.body.classList.add('is-cross-dragging');
+      renderCanvas();
+      renderInspector();
+    }
     return;
   }
 
@@ -427,9 +468,9 @@ canvasViewportEl.addEventListener('mousedown', (e) => {
     return;
   }
 
-  const moveHandle = e.target.closest('[data-move-handle]') || (interactionMode === 'move' ? e.target.closest('[data-move-block]') : null);
+  const explicitHandle = e.target.closest('[data-move-handle]');
+  const moveHandle = explicitHandle || (interactionMode === 'move' ? e.target.closest('[data-move-block]') : null);
   if (moveHandle) {
-    e.preventDefault();
     e.stopPropagation();
     const moveBlock = moveHandle.closest('[data-move-block]') || moveHandle;
     const pageEl = moveHandle.closest('.book-page');
@@ -439,6 +480,9 @@ canvasViewportEl.addEventListener('mousedown', (e) => {
     const blockType = moveBlock.dataset.moveBlock || moveHandle.dataset.moveHandle; // 'title' | 'body'
     const page = store.getActivePage();
     if (!page) return;
+    const editTarget = !explicitHandle ? e.target.closest('[data-dbl-edit]') : null;
+    const editField = editTarget ? editTarget.dataset.dblEdit : null;
+    if (!editField) e.preventDefault();
     const pxPerMmY = rect.height / trim.heightMm;
     const origX = blockType === 'title' ? (page.titleOffsetX || 0) : (page.bodyOffsetX || 0);
     const origY = blockType === 'title' ? (page.titleOffsetY || 0) : (page.bodyOffsetY || 0);
@@ -448,6 +492,9 @@ canvasViewportEl.addEventListener('mousedown', (e) => {
     dragState = {
       mode: 'move-block',
       blockType,
+      editField,
+      hasMoved: !editField,
+      sourcePageIdx: store.state.activePageIndex,
       startX: e.clientX,
       startY: e.clientY,
       pxPerMmX: rect.width / trim.widthMm,
@@ -456,6 +503,7 @@ canvasViewportEl.addEventListener('mousedown', (e) => {
       origY,
       centerY
     };
+    if (!editField) document.body.classList.add('is-cross-dragging');
     return;
   }
 
@@ -487,6 +535,13 @@ window.addEventListener('mousemove', (e) => {
   const page = store.getActivePage();
   if (!page) return;
 
+  if ((dragState.mode === 'move' || dragState.mode === 'move-block') && !dragState.hasMoved) {
+    if (Math.hypot(e.clientX - dragState.startX, e.clientY - dragState.startY) <= 4) return;
+    dragState.hasMoved = true;
+    window.getSelection()?.removeAllRanges();
+    document.body.classList.add('is-cross-dragging');
+  }
+
   if (dragState.mode === 'poem-resize') {
     const dx = e.clientX - dragState.startX;
     const deltaPct = (dx / dragState.stackWidth) * 100 * (dragState.side === 'left' ? -2 : 2);
@@ -516,6 +571,7 @@ window.addEventListener('mousemove', (e) => {
     const activeWrap = canvasViewportEl.querySelector(`[data-page-idx="${store.state.activePageIndex}"]`);
     activeWrap?.querySelector('.center-guide-v')?.classList.toggle('snapped', snapX);
     activeWrap?.querySelector('.center-guide-h')?.classList.toggle('snapped', snapY);
+    updateDropTargetHighlight(e.clientX, e.clientY, dragState.sourcePageIdx);
     return;
   }
 
@@ -525,8 +581,8 @@ window.addEventListener('mousemove', (e) => {
   if (dragState.mode === 'move') {
     const dxPct = ((e.clientX - dragState.startX) / dragState.pageWidth) * 100;
     const dyPct = ((e.clientY - dragState.startY) / dragState.pageHeight) * 100;
-    let nx = Math.max(0, Math.min(100, +(dragState.origX + dxPct).toFixed(1)));
-    let ny = Math.max(0, Math.min(100, +(dragState.origY + dyPct).toFixed(1)));
+    let nx = +(dragState.origX + dxPct).toFixed(1);
+    let ny = +(dragState.origY + dyPct).toFixed(1);
     const snapX = Math.abs(nx - 50) <= 4;
     const snapY = Math.abs(ny - 50) <= 4;
     if (snapX) nx = 50;
@@ -537,6 +593,7 @@ window.addEventListener('mousemove', (e) => {
     const activeWrap = canvasViewportEl.querySelector(`[data-page-idx="${store.state.activePageIndex}"]`);
     activeWrap?.querySelector('.center-guide-v')?.classList.toggle('snapped', snapX);
     activeWrap?.querySelector('.center-guide-h')?.classList.toggle('snapped', snapY);
+    updateDropTargetHighlight(e.clientX, e.clientY, dragState.sourcePageIdx);
     return;
   } else if (dragState.mode === 'resize') {
     const dxPct = ((e.clientX - dragState.startX) / dragState.pageWidth) * 100;
@@ -545,11 +602,71 @@ window.addEventListener('mousemove', (e) => {
   renderCanvas();
 });
 
-window.addEventListener('mouseup', () => {
-  if (dragState) {
-    dragState = null;
-    store.notify();
+function focusEditableAtPoint(el, clientX, clientY) {
+  if (!el) return;
+  el.focus();
+  if (typeof document.caretRangeFromPoint === 'function') {
+    const range = document.caretRangeFromPoint(clientX, clientY);
+    if (range && el.contains(range.startContainer)) {
+      const sel = window.getSelection();
+      sel?.removeAllRanges();
+      sel?.addRange(range);
+    }
   }
+}
+
+window.addEventListener('mouseup', (e) => {
+  if (!dragState) return;
+  const ds = dragState;
+  dragState = null;
+  document.body.classList.remove('is-cross-dragging');
+  clearDropTargets();
+
+  if (!ds.hasMoved) {
+    if (ds.mode === 'move' && ds.editLayerId) {
+      setInteractionMode('text');
+      const el = canvasViewportEl.querySelector(`[data-editable-layer="${ds.editLayerId}"]`);
+      focusEditableAtPoint(el, e.clientX, e.clientY);
+      renderInspector();
+      return;
+    }
+    if (ds.mode === 'move-block' && ds.editField) {
+      if (ds.editField === 'body' && store.getActivePage()?.type === 'toc') return;
+      setInteractionMode('text');
+      const el = canvasViewportEl.querySelector(`[data-editable="${ds.editField}"]`);
+      focusEditableAtPoint(el, e.clientX, e.clientY);
+      return;
+    }
+  }
+
+  if ((ds.mode === 'move' || ds.mode === 'move-block') && ds.sourcePageIdx !== undefined) {
+    const target = findDropTarget(e.clientX, e.clientY);
+    if (target && target.pageIdx !== ds.sourcePageIdx) {
+      const dropX = target.isSidebar
+        ? 50
+        : Math.max(5, Math.min(95, +(((e.clientX - target.rect.left) / target.rect.width) * 100).toFixed(1)));
+      const dropY = target.isSidebar
+        ? 50
+        : Math.max(5, Math.min(95, +(((e.clientY - target.rect.top) / target.rect.height) * 100).toFixed(1)));
+      if (ds.mode === 'move') {
+        store.moveLayerToPage(ds.sourcePageIdx, ds.layerId, target.pageIdx, { x: dropX, y: dropY });
+      } else {
+        store.moveBlockToPage(ds.sourcePageIdx, ds.blockType, target.pageIdx, { x: dropX, y: dropY });
+      }
+      return;
+    }
+  }
+
+  if (ds.mode === 'move') {
+    const page = store.getActivePage();
+    const layer = page?.layers?.find(l => l.id === ds.layerId);
+    if (layer) {
+      layer.x = Math.max(0, Math.min(100, layer.x));
+      layer.y = Math.max(0, Math.min(100, layer.y));
+    }
+  }
+
+  store.notify();
 });
 
 // =========================================================

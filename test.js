@@ -305,4 +305,34 @@ test('Unified ALL_VECTORS, duplicate vectors, visibility toggle, and unlimited s
   assert(!appSrc.includes('data-step-prop="stanzaGapPt" data-step="2" data-min="0" data-max="40"'));
 });
 
+test('Cross-page dragging: moveLayerToPage and moveBlockToPage transfer items between pages', () => {
+  store.setActivePage(3);
+  store.updateActivePage({
+    title: 'Moved Title',
+    subtitle: 'Sub',
+    body: 'Line A\nLine B',
+    poet: '— Poet',
+    layers: []
+  });
+  const lyr = store.addLayerToActivePage({ kind: 'vector', vectorId: 'art-rose', x: 50, y: 50, widthPct: 30 });
+
+  // Move layer from page 3 to page 4
+  store.moveLayerToPage(3, lyr.id, 4, { x: 25, y: 75 });
+  assert.strictEqual(store.state.activePageIndex, 4);
+  assert(!store.state.pages[3].layers.some(l => l.id === lyr.id));
+  const movedLyr = store.state.pages[4].layers.find(l => l.id === lyr.id);
+  assert(movedLyr && movedLyr.x === 25 && movedLyr.y === 75);
+
+  // Move body block from page 3 to page 4 (page 4 already has body, so it becomes a content layer)
+  store.moveBlockToPage(3, 'body', 4, { x: 40, y: 60 });
+  assert.strictEqual(store.state.pages[3].body, '');
+  assert(store.state.pages[4].layers.some(l => l.kind === 'content' && l.text.includes('Line A')));
+
+  // Verify text layers also become contenteditable when editingField is 'all'
+  const txtLyr = store.addLayerToActivePage({ kind: 'text', text: 'Editable Note', x: 50, y: 80 });
+  const editableHtml = renderPageHTML(store.getActivePage(), 4, store.state, { trimSize: store.getTrimSize(), interactive: true, editingField: 'all' });
+  assert(editableHtml.includes(`data-editable-layer="${txtLyr.id}"`));
+  assert(editableHtml.includes('contenteditable="true"'));
+});
+
 console.log(`\nALL ${passed} TESTS PASSED`);

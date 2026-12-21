@@ -369,6 +369,17 @@ html, body {
   outline-offset: 4px;
 }
 
+.page-wrapper-shadow.drop-target,
+.page-thumb-card.drop-target {
+  outline: 2.5px dashed #3b82f6;
+  outline-offset: 3px;
+  background: rgba(59, 130, 246, 0.08);
+}
+
+body.is-cross-dragging .book-page {
+  overflow: visible;
+}
+
 .canvas-floating-hint {
   position: fixed;
   bottom: 14px;
